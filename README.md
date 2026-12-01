@@ -32,8 +32,10 @@
 
 [![RichardFyoung（liulangjietou）· AgentScope Java PR 贡献者 · PR #2546 已合并](docs/assets/agentscope-contributor.png)](https://github.com/agentscope-ai/agentscope-java/pull/2546)
 
-我也是 **AgentScope Java 的 PR 贡献者**：[PR #2546](https://github.com/agentscope-ai/agentscope-java/pull/2546)
-已于 2026 年 9 月 21 日合并到 `main`，修复 HITL 人工拒绝工具调用时缺失工具结果事件的问题，并支持自定义拒绝原因。
+我向 **AgentScope Java** 提交的以下修复已合并到上游 `main` 分支。
+
+- **2026 年 12 月 1 日 · AgentRun 沙箱**。当响应顶层缺少状态时，从 `data` 对象读取 `status` 或 `state`，避免沙箱已就绪却仍轮询到超时。[PR #4458](https://github.com/agentscope-ai/agentscope-java/pull/4458)
+- **2026 年 9 月 21 日 · 人工审批（HITL）**。修复人工拒绝工具调用时缺失工具结果事件的问题，并支持自定义拒绝原因。[PR #2546](https://github.com/agentscope-ai/agentscope-java/pull/2546)
 
 ## 导航
 
