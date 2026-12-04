@@ -30,10 +30,11 @@
 
 ## 开源贡献
 
-[![RichardFyoung（liulangjietou）· AgentScope Java PR 贡献者 · PR #2546 已合并](docs/assets/agentscope-contributor.png)](https://github.com/agentscope-ai/agentscope-java/pull/2546)
+![RichardFyoung（liulangjietou）的 AgentScope Java 已合并贡献：#4532 Quartz 调度、#4458 AgentRun 沙箱、#2546 HITL 人工审批](docs/assets/agentscope-contributor.png)
 
 我向 **AgentScope Java** 提交的以下修复已合并到上游 `main` 分支。
 
+- **2026 年 12 月 2 日 · Quartz 调度**。触发器执行时，如果当前进程尚未注册对应的调度器或 Agent 任务，Quartz 监听器现在能收到执行异常，避免将未执行的任务记为成功。后续调度仍然保留。[PR #4532](https://github.com/agentscope-ai/agentscope-java/pull/4532)
 - **2026 年 12 月 1 日 · AgentRun 沙箱**。当响应顶层缺少状态时，从 `data` 对象读取 `status` 或 `state`，避免沙箱已就绪却仍轮询到超时。[PR #4458](https://github.com/agentscope-ai/agentscope-java/pull/4458)
 - **2026 年 9 月 21 日 · 人工审批（HITL）**。修复人工拒绝工具调用时缺失工具结果事件的问题，并支持自定义拒绝原因。[PR #2546](https://github.com/agentscope-ai/agentscope-java/pull/2546)
 
