@@ -1,8 +1,12 @@
 package com.richard.fyoung.customerwork.core.memory;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,62 +26,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 旧算法在它们上"召回成功"靠的是虚词碰巧命中，而同一个策略会把
  * 「我的那个是不是耳机的」的正确答案挤出前三（见 {@link #functionWordsMustNotDominate}）。</p>
  *
- * <p>所以分成「字面相关」与「同义改写」两组：前者是打分策略的责任，必须全中；
- * 后者字符层面本就无解，是向量召回的验收标准。</p>
+ * <p>用例现已外置到 {@code eval/memory-recall-eval-cases.json} 并扩充至 24 条多样化用户事实，
+ * 拆分为「字面相关」「同义改写」「虚词干扰」「空召回负例」四组，同步输出 Recall@K、Top1 与 MRR。</p>
  *
  * @author owlzhangfq@gmail.com
  */
 class MemoryRecallQualityTest {
 
-    private static final int TOP_K = 3;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static MemoryEvalDataset dataset;
 
-    /** 一个用户积累下来的事实。刻意混入若干与查询无关但共享常用字的条目。 */
-    private static final List<String> FACTS = List.of(
-        "用户的收货地址是北京市朝阳区望京街道 12 号",
-        "用户偏好顺丰快递，不接受平邮",
-        "用户是白银会员，享受满 199 免运费",
-        "用户对海鲜过敏，不要推荐海产类商品",
-        "用户的常用支付方式是微信支付",
-        "用户投诉过一次物流延迟，情绪比较敏感",
-        "用户希望客服在工作日的下午联系他",
-        "用户购买过一台无线降噪耳机，型号 X200",
-        "用户表示不需要发票，之前问过一次",
-        "用户的手机尾号是 8823");
-
-    private record Case(String query, String expected) {
+    @BeforeAll
+    static void loadDataset() throws Exception {
+        try (InputStream in = new ClassPathResource("eval/memory-recall-eval-cases.json").getInputStream()) {
+            dataset = MAPPER.readValue(in, MemoryEvalDataset.class);
+        }
     }
 
-    /**
-     * <b>字面相关</b>组：查询与事实共享实词，字符层面就能召回。
-     *
-     * <p>这一组是打分策略的责任范围，必须全部召回，没有借口。</p>
-     */
-    private static final List<Case> LITERAL_CASES = List.of(
-        new Case("我上次说的地址还在用吗", FACTS.get(0)),
-        new Case("帮我用顺丰发货", FACTS.get(1)),
-        new Case("我的会员等级是什么", FACTS.get(2)),
-        new Case("我买的那个耳机是什么型号", FACTS.get(7)),
-        new Case("这单要开发票吗", FACTS.get(8)),
-        new Case("我手机号后四位是多少", FACTS.get(9)));
-
-    /**
-     * <b>同义改写</b>组：用户换了说法，与事实<b>没有共同实词</b>。
-     *
-     * <p>「忌口」vs「过敏」、「付款」vs「支付方式」、「打电话」vs「联系」——
-     * 字符层面无解，无论怎么改打分算法都召不回。这一组是向量召回的验收标准，
-     * 不是当前打分策略的责任。</p>
-     */
-    private static final List<Case> SEMANTIC_CASES = List.of(
-        new Case("有什么忌口需要注意的吗", FACTS.get(3)),
-        new Case("我平时用什么付款的", FACTS.get(4)),
-        new Case("之前那个快递问题解决了吗", FACTS.get(5)),
-        new Case("什么时候方便给我打电话", FACTS.get(6)));
-
     @Test
-    @DisplayName("打印两组召回质量")
+    @DisplayName("打印两组召回质量（Recall@K / Top1 / MRR）")
     void printRecall() {
-        System.out.println("[记忆召回·字面] " + evaluate(LITERAL_CASES));
-        System.out.println("[记忆召回·同义改写] " + evaluate(SEMANTIC_CASES));
+        System.out.println("[记忆召回·字面] " + evaluate(dataset.literalCases()));
+        System.out.println("[记忆召回·同义改写] " + evaluate(dataset.semanticCases()));
     }
 
     /**
@@ -89,10 +59,12 @@ class MemoryRecallQualityTest {
     @Test
     @DisplayName("字面相关的查询全部召回")
     void literalQueriesFullyRecalled() {
-        Report report = evaluate(LITERAL_CASES);
+        Report report = evaluate(dataset.literalCases());
 
         assertTrue(report.recall >= 1.0,
             "共享实词的查询没能全部召回，打分策略有问题：" + report);
+        assertTrue(report.mrr >= 0.85,
+            "字面相关查询排序 MRR 偏低：" + report);
     }
 
     /**
@@ -107,7 +79,7 @@ class MemoryRecallQualityTest {
     @Test
     @DisplayName("同义改写当前召不回（现状记录，待向量召回补齐）")
     void semanticParaphraseNotYetRecalled() {
-        Report report = evaluate(SEMANTIC_CASES);
+        Report report = evaluate(dataset.semanticCases());
 
         assertTrue(report.recall < 1.0,
             "同义改写全召回了——若确实接上了语义召回，请把这一组并入字面组的要求，"
@@ -124,46 +96,71 @@ class MemoryRecallQualityTest {
     @Test
     @DisplayName("虚词不应主导排序")
     void functionWordsMustNotDominate() {
-        List<String> hits = FactRelevanceScorer.topMatches(FACTS, "我的那个是不是耳机的", TOP_K);
+        for (FunctionWordCase c : dataset.functionWordDominationCases()) {
+            List<String> hits = FactRelevanceScorer.topMatches(dataset.facts(), c.query(), dataset.topK());
 
-        assertTrue(!hits.isEmpty() && hits.get(0).contains("耳机"),
-            "排在第一的不是耳机那条，说明虚词主导了排序：" + hits);
+            assertTrue(!hits.isEmpty() && hits.get(0).contains(c.expectedTop1Contains()),
+                c.id() + " 排在第一的不是期望事实（含「" + c.expectedTop1Contains() + "」），说明虚词主导了排序：" + hits);
+        }
     }
 
-    /** 整句都是虚词时返回空，而不是硬凑几条无关记忆塞进提示词。 */
+    /** 整句都是虚词或与记忆完全无关时返回空，而不是硬凑几条无关记忆塞进提示词。 */
     @Test
-    @DisplayName("整句虚词的查询不召回任何东西")
+    @DisplayName("整句虚词或无关查询不召回任何东西")
     void allStopWordQueryRecallsNothing() {
-        assertTrue(FactRelevanceScorer.topMatches(FACTS, "是吗", TOP_K).isEmpty(),
-            "把无关记忆塞进提示词比不召回更糟——模型会基于错误前提回答");
-        assertTrue(FactRelevanceScorer.topMatches(FACTS, "这样啊", TOP_K).isEmpty());
+        for (String query : dataset.emptyRecallQueries()) {
+            List<String> hits = FactRelevanceScorer.topMatches(dataset.facts(), query, dataset.topK());
+            assertTrue(hits.isEmpty(),
+                "查询「" + query + "」把无关记忆塞进提示词比不召回更糟：" + hits);
+        }
     }
 
-    private Report evaluate(List<Case> cases) {
+    private Report evaluate(List<RecallCase> cases) {
         int recalled = 0;
         int top1 = 0;
+        double reciprocalRankSum = 0.0;
         List<String> misses = new ArrayList<>();
-        for (Case c : cases) {
-            List<String> hits = FactRelevanceScorer.topMatches(FACTS, c.query(), TOP_K);
-            if (hits.contains(c.expected())) {
+        for (RecallCase c : cases) {
+            String expectedFact = dataset.facts().get(c.expectedFactIndex());
+            List<String> hits = FactRelevanceScorer.topMatches(dataset.facts(), c.query(), dataset.topK());
+            int rank = hits.indexOf(expectedFact);
+            if (rank >= 0) {
                 recalled++;
-                if (hits.get(0).equals(c.expected())) {
+                if (rank == 0) {
                     top1++;
                 }
+                reciprocalRankSum += 1.0 / (rank + 1);
             } else {
-                misses.add(c.query());
+                misses.add(c.id() + ":" + c.query());
             }
         }
         int total = cases.size();
-        return new Report((double) recalled / total, (double) top1 / total, total, misses);
+        return new Report((double) recalled / total, (double) top1 / total,
+            reciprocalRankSum / total, total, misses);
     }
 
-    private record Report(double recall, double top1, int total, List<String> misses) {
+    private record Report(double recall, double top1, double mrr, int total, List<String> misses) {
 
         @Override
         public String toString() {
-            return String.format("Recall@%d=%.2f Top1=%.2f (共 %d 条)%s",
-                TOP_K, recall, top1, total, misses.isEmpty() ? "" : " 未召回：" + misses);
+            return String.format("Recall@%d=%.2f Top1=%.2f MRR=%.2f (共 %d 条)%s",
+                dataset.topK(), recall, top1, mrr, total, misses.isEmpty() ? "" : " 未召回：" + misses);
         }
+    }
+
+    private record MemoryEvalDataset(
+        int topK,
+        List<String> facts,
+        List<RecallCase> literalCases,
+        List<RecallCase> semanticCases,
+        List<FunctionWordCase> functionWordDominationCases,
+        List<String> emptyRecallQueries
+    ) {
+    }
+
+    private record RecallCase(String id, String query, int expectedFactIndex) {
+    }
+
+    private record FunctionWordCase(String id, String query, String expectedTop1Contains) {
     }
 }
