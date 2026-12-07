@@ -1,0 +1,130 @@
+[
+  {
+    "id": "probe-neg-1",
+    "input": "我不是要退款，只是问一下耳机怎么连接手机",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "refund",
+    "limitationType": "NEGATION_FALSE_POSITIVE",
+    "reason": "否定语境包含子串「退款」，纯关键词匹配会误直路由到 refund"
+  },
+  {
+    "id": "probe-neg-2",
+    "input": "不用退货，帮我补发一个耳塞就行",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "refund",
+    "limitationType": "NEGATION_FALSE_POSITIVE",
+    "reason": "否定语境包含子串「退货」，实际诉求是补发配件而非退货"
+  },
+  {
+    "id": "probe-neg-3",
+    "input": "我不是来投诉的，想表扬一下刚才那位客服",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "complaint",
+    "limitationType": "NEGATION_FALSE_POSITIVE",
+    "reason": "否定语境包含子串「投诉」，实际是正面表扬"
+  },
+  {
+    "id": "probe-neg-4",
+    "input": "这单不需要开发票，帮我取消掉开票备注",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "consult",
+    "limitationType": "NEGATION_FALSE_POSITIVE",
+    "reason": "否定语境包含子串「发票」，实际是取消备注操作"
+  },
+  {
+    "id": "probe-neg-5",
+    "input": "你们的服务态度真的很好，想给个好评",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "complaint",
+    "limitationType": "NEGATION_FALSE_POSITIVE",
+    "reason": "正面夸奖包含子串「态度」，纯关键词规则无法区分褒贬极性"
+  },
+  {
+    "id": "probe-neg-6",
+    "input": "我不催发货，只是想确认下能不能改收货手机号",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "order",
+    "limitationType": "NEGATION_FALSE_POSITIVE",
+    "reason": "否定语境包含子串「发货」，实际是修改收货联系方式"
+  },
+  {
+    "id": "probe-syn-1",
+    "input": "买贵了怎么退差价",
+    "humanExpectedIntent": "refund",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "「退差价」未在默认退款关键词列表中，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-2",
+    "input": "这单能不能把钱原路打回我微信",
+    "humanExpectedIntent": "refund",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "口语化退款表达不含默认关键词，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-3",
+    "input": "包裹寄出来了没有，单号发我看看",
+    "humanExpectedIntent": "order",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "「寄出来」「单号」未覆盖于默认物流词表，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-4",
+    "input": "东西送到哪一站了，多久能送到我家",
+    "humanExpectedIntent": "order",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "口语物流追问未命中「到哪了/几天到」，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-5",
+    "input": "我要向市场监管局反映你们以次充好",
+    "humanExpectedIntent": "complaint",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "「市场监管局」「反映」未在投诉词表中，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-6",
+    "input": "这个耳机坏了能免费修吗，质保几年",
+    "humanExpectedIntent": "consult",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "「质保」「免费修」未在咨询词表（仅含「保修」）中，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-7",
+    "input": "订单满多少免邮，邮费标准是什么",
+    "humanExpectedIntent": "consult",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "「免邮」「邮费」未在咨询词表（仅含「运费」）中，快车道漏召回"
+  },
+  {
+    "id": "probe-syn-8",
+    "input": "可以开具公司报销凭证吗",
+    "humanExpectedIntent": "consult",
+    "currentRuleOutput": null,
+    "limitationType": "SYNONYM_MISS",
+    "reason": "「报销凭证」未在咨询词表（仅含「发票/能不能开票」）中，快车道漏召回"
+  },
+  {
+    "id": "probe-sub-1",
+    "input": "商品详情写着315克超轻量化，实际重量准吗",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "complaint",
+    "limitationType": "NON_DOMAIN_SUBSTRING",
+    "reason": "重量数字包含子串「315」，误触发投诉意图"
+  },
+  {
+    "id": "probe-sub-2",
+    "input": "这款相机支持长曝光夜景拍摄吗",
+    "humanExpectedIntent": null,
+    "currentRuleOutput": "complaint",
+    "limitationType": "NON_DOMAIN_SUBSTRING",
+    "reason": "摄影术语「长曝光」包含子串「曝光」，误触发投诉意图"
+  }
+]

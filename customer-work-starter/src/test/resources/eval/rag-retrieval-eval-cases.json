@@ -1,0 +1,59 @@
+{
+  "topK": 3,
+  "corpus": [
+    { "id": "kb-return-7day",    "text": "七天无理由退货政策：支持七天无理由退货，商品需保持完好、包装配件齐全且不影响二次销售；质量问题退货不受七天限制。" },
+    { "id": "kb-return-exempt",  "text": "不支持无理由退货的商品范围：定制刻字类、生鲜蔬果类、拆封后易影响人身安全或卫生的一次性耗材除外。" },
+    { "id": "kb-shipping-free",  "text": "包邮与运费标准：单笔订单实付满 99 元包邮，新疆、西藏、港澳台等偏远地区需按重量补足基础运费。" },
+    { "id": "kb-return-freight", "text": "退货运费承担规则：因商品质量瑕疵或发错货产生的寄回邮费由商家承担；个人不喜欢或拍错原因退回的邮费由买家承担。" },
+    { "id": "kb-invoice-rule",   "text": "发票管理规则：支持开具电子普通发票与增值税专用发票，可在订单详情页自助提交抬头与税号，1-3 个工作日内发送至预留邮箱。" },
+    { "id": "kb-warranty",       "text": "保修与质保服务：耳机及数码类商品享受 1 年官方质保，非人为损坏免费维修或换新，需保留订单号作为保修凭证。" },
+    { "id": "kb-price-protect",  "text": "价保补差政策：下单签收后 7 天内若本店同款降价，可申请价保校验，审核通过后差价原路退回原支付账户。" },
+    { "id": "kb-exchange",       "text": "换货办理流程：支持同款商品更换颜色或尺码，提交换货工单后需在 7 天内寄回原商品，仓库签收验货后发出新规格。" },
+    { "id": "kb-dispatch-sla",   "text": "发货时效说明：现货订单付款后 24 小时内安排仓库出库，大促期间最长不超过 48 小时，预售商品按详情页标注日期发出。" },
+    { "id": "kb-sign-inspect",   "text": "签收验货提醒：收件时如发现外箱破损、少件或水渍，请先拍照留证并拒收或联系客服登记补发配件。" },
+    { "id": "kb-member-level",   "text": "会员等级与权益：黄金会员享受免运费、专属客服及生日双倍积分；白银会员享满额包邮与积分商城兑换；升级铂金需累计消费达标。" },
+    { "id": "kb-points-expire",  "text": "积分抵扣与有效期：每 100 积分可抵扣 1 元现金，积分按自然月滚动过期，每月底到期的临期积分系统会提前提醒。" },
+    { "id": "kb-account-risk",   "text": "账号安全与风控解封：忘记密码可使用短信验证码登录或重置密码；若提示账号异常触发风控，请提供注册手机号交人工核验解封。" },
+    { "id": "kb-complaint-sla",  "text": "投诉受理与回复时限：客户提交正式投诉工单后，专席团队将在 24 小时内跟进核查，处理结果以短信及站内消息通知。" },
+    { "id": "kb-address-cancel", "text": "改地址与取消订单：待发货状态支持自助修改收货地址或申请取消并原路退款；已揽收发货后需联系承运快递协商拦截改派。" },
+    { "id": "kb-coupon-stack",   "text": "优惠券叠加规则：满 300 减 50 店铺满减可叠加 20 元新人券，但不可与员工内购码或限时秒杀特价同时使用。" },
+    { "id": "kb-prod-p001",      "text": "旗舰款无线降噪耳机 P001 参数：采用蓝牙 5.3 芯片，续航 30 小时，支持双设备多点连接，提供黑色与白色两款配色。" },
+    { "id": "kb-prod-p002",      "text": "运动防汗蓝牙耳机 P002 参数：具备 IPX5 级防水防汗能力，耳挂结构佩戴稳固，专为健身跑步与户外运动设计。" }
+  ],
+  "literalCases": [
+    { "id": "rag-lit-1",  "query": "七天无理由退货需要什么条件",         "expectedDocId": "kb-return-7day" },
+    { "id": "rag-lit-2",  "query": "定制刻字和生鲜蔬果能无理由退货吗",   "expectedDocId": "kb-return-exempt" },
+    { "id": "rag-lit-3",  "query": "满99元包邮包含新疆西藏偏远地区吗",   "expectedDocId": "kb-shipping-free" },
+    { "id": "rag-lit-4",  "query": "质量瑕疵发错货退货运费谁承担",       "expectedDocId": "kb-return-freight" },
+    { "id": "rag-lit-5",  "query": "电子普通发票和增值税专用发票几天开", "expectedDocId": "kb-invoice-rule" },
+    { "id": "rag-lit-6",  "query": "数码耳机官方文档保修质保几年",       "expectedDocId": "kb-warranty" },
+    { "id": "rag-lit-7",  "query": "买完降价怎么申请价保补差价",         "expectedDocId": "kb-price-protect" },
+    { "id": "rag-lit-8",  "query": "换货更换颜色尺码寄回流程是什么",     "expectedDocId": "kb-exchange" },
+    { "id": "rag-lit-9",  "query": "现货付款后仓库发货时效是几小时",     "expectedDocId": "kb-dispatch-sla" },
+    { "id": "rag-lit-10", "query": "签收验货发现外箱破损少件怎么办",     "expectedDocId": "kb-sign-inspect" },
+    { "id": "rag-lit-11", "query": "黄金会员白银会员等级权益有什么区别", "expectedDocId": "kb-member-level" },
+    { "id": "rag-lit-12", "query": "积分抵扣现金比例和月底过期有效期",   "expectedDocId": "kb-points-expire" },
+    { "id": "rag-lit-13", "query": "账号异常触发风控怎么核验解封",       "expectedDocId": "kb-account-risk" },
+    { "id": "rag-lit-14", "query": "提交正式投诉工单回复时限多久",       "expectedDocId": "kb-complaint-sla" },
+    { "id": "rag-lit-15", "query": "待发货怎么修改收货地址或者取消订单", "expectedDocId": "kb-address-cancel" },
+    { "id": "rag-lit-16", "query": "店铺满减和新人优惠券能不能叠加使用", "expectedDocId": "kb-coupon-stack" },
+    { "id": "rag-lit-17", "query": "旗舰降噪耳机P001蓝牙版本续航多久",   "expectedDocId": "kb-prod-p001" },
+    { "id": "rag-lit-18", "query": "运动防汗耳机P002防水等级适合跑步吗", "expectedDocId": "kb-prod-p002" }
+  ],
+  "semanticParaphraseCases": [
+    { "id": "rag-sem-1", "query": "刚入手就跳水便宜了，差额能退不",           "expectedDocId": "kb-price-protect" },
+    { "id": "rag-sem-2", "query": "给公司报销要凭证，财务那边几天能收到",     "expectedDocId": "kb-invoice-rule" },
+    { "id": "rag-sem-3", "query": "东西摔坏了以外的自然故障，免费检修管多久", "expectedDocId": "kb-warranty" },
+    { "id": "rag-sem-4", "query": "登录老是弹被锁了，怎么恢复正常使用",       "expectedDocId": "kb-account-risk" },
+    { "id": "rag-sem-5", "query": "买单以后仓库多久能把货交出去",             "expectedDocId": "kb-dispatch-sla" },
+    { "id": "rag-sem-6", "query": "两张折扣券能合在一笔单子里一起用吗",       "expectedDocId": "kb-coupon-stack" },
+    { "id": "rag-sem-7", "query": "去健身房挥汗如雨，戴哪副不容易掉",         "expectedDocId": "kb-prod-p002" },
+    { "id": "rag-sem-8", "query": "盒子压瘪了里面东西不齐要怎么处理",         "expectedDocId": "kb-sign-inspect" }
+  ],
+  "outOfDomainProbes": [
+    { "id": "rag-ood-1", "query": "你们在上海浦东有线下实体门店吗",     "note": "知识库无门店信息，字符重合度无阈值时仍会返回低分噪声文档" },
+    { "id": "rag-ood-2", "query": "寄到日本的跨境清关关税税率怎么算",   "note": "知识库无跨境关税信息，无阈值字符打分会产生假召回" },
+    { "id": "rag-ood-3", "query": "信用卡24期免息分期支持哪些银行",     "note": "知识库无分期细则，无阈值字符打分会产生假召回" },
+    { "id": "rag-ood-4", "query": "你们公司明年的年度营收目标是多少",   "note": "与业务知识无关，检验噪声召回现状" }
+  ]
+}
