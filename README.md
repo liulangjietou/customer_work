@@ -30,13 +30,18 @@
 
 ## 开源贡献
 
-![RichardFyoung（liulangjietou）的 AgentScope Java 已合并贡献：#4532 Quartz 调度、#4458 AgentRun 沙箱、#2546 HITL 人工审批](docs/assets/agentscope-contributor.png)
+![RichardFyoung（liulangjietou）的 AgentScope Java 开源贡献，包括 #4544 图文消息、#4532 Quartz 调度、#4458 AgentRun 沙箱和 #2546 HITL 人工审批](docs/assets/agentscope-contributor.png)
 
-我向 **AgentScope Java** 提交的以下修复已合并到上游 `main` 分支。
+[AgentScope Java](https://github.com/agentscope-ai/agentscope-java) 已将我提交的 [4 个 PR](https://github.com/agentscope-ai/agentscope-java/pulls?q=is%3Apr+author%3Aliulangjietou+is%3Amerged) 合并到 `main` 分支。
 
-- **2026 年 12 月 2 日 · Quartz 调度**。触发器执行时，如果当前进程尚未注册对应的调度器或 Agent 任务，Quartz 监听器现在能收到执行异常，避免将未执行的任务记为成功。后续调度仍然保留。[PR #4532](https://github.com/agentscope-ai/agentscope-java/pull/4532)
-- **2026 年 12 月 1 日 · AgentRun 沙箱**。当响应顶层缺少状态时，从 `data` 对象读取 `status` 或 `state`，避免沙箱已就绪却仍轮询到超时。[PR #4458](https://github.com/agentscope-ai/agentscope-java/pull/4458)
-- **2026 年 9 月 21 日 · 人工审批（HITL）**。修复人工拒绝工具调用时缺失工具结果事件的问题，并支持自定义拒绝原因。[PR #2546](https://github.com/agentscope-ai/agentscope-java/pull/2546)
+- **图文消息** · [#4544](https://github.com/agentscope-ai/agentscope-java/pull/4544) · 2026-12-07<br>
+  Chat Completions 支持用 `content` 数组传入文本和 Base64 图片，默认禁用远程图片链接。
+- **Quartz 调度** · [#4532](https://github.com/agentscope-ai/agentscope-java/pull/4532) · 2026-12-02<br>
+  调度器或 Agent 任务未注册时，Quartz 会报告执行异常，避免误报成功，同时保留后续调度。
+- **AgentRun 沙箱** · [#4458](https://github.com/agentscope-ai/agentscope-java/pull/4458) · 2026-12-01<br>
+  当响应顶层缺少状态时，改从 `data` 对象读取 `status` 或 `state`，避免沙箱已经就绪却仍轮询到超时。
+- **HITL 人工审批** · [#2546](https://github.com/agentscope-ai/agentscope-java/pull/2546) · 2026-09-21<br>
+  人工拒绝工具调用时，框架会发出工具结果事件，并将自定义拒绝原因传回模型。
 
 ## 导航
 
