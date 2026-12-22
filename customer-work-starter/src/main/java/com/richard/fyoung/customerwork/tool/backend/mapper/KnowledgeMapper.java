@@ -34,7 +34,11 @@ public interface KnowledgeMapper extends BaseMapper<KnowledgeDO> {
     @InterceptorIgnore(tenantLine = "true")
     List<KnowledgeDO> snapshotForTenant(@Param("tenantId") String tenantId);
 
-    /** 仅从调用方已冻结的 JSON 数据检索，不访问正式表，也不产生知识缺口统计。 */
+    /**
+     * 仅从调用方已冻结的 JSON 数据检索，不访问正式表，也不产生知识缺口统计。
+     * 本方法自身也必须标注：默认方法未标注时，MyBatis-Plus 会用空策略盖掉内部方法上的标注。
+     */
+    @InterceptorIgnore(tenantLine = "true")
     default List<KnowledgeDO> searchSnapshot(String q, String snapshotJson) {
         // 即使问题拆不出检索词也要执行一次：损坏的快照必须报错，不能被当成"没查到"
         Set<String> terms = QueryTerms.extractKeyTerms(q);
