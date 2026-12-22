@@ -43,13 +43,19 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class HarnessAgentReleaseContractTest {
 
-    /** 真建一个 HarnessAgent 的标志性调用（mock 不算——mock 不会起后台线程）。 */
-    private static final String BUILD_MARKER = "HarnessAgent.Builder.fromAgent";
+    /**
+     * 真建一个 HarnessAgent 的标志性调用（mock 不算——mock 不会起后台线程）。
+     * 经真实工厂创建的同样要算：{@code PendingConfirmationReleaseTest} 就是只走工厂而漏过了本门禁，在 CI 上失败。
+     */
+    private static final List<String> BUILD_MARKERS = List.of(
+        "HarnessAgent.Builder.fromAgent",
+        "new HarnessAgentFactory(");
 
     /** 认可的释放证据。 */
     private static final List<String> RELEASE_MARKERS = List.of(
         "try (HarnessAgent",          // try-with-resources
         "AgentResourceCloser.closeQuietly",
+        "::flushHotAgents",           // 经 CustomerServiceService 持有的热实例
         ".close()");
 
     private static final List<String> TEST_SOURCE_ROOTS = List.of(
@@ -68,7 +74,7 @@ class HarnessAgentReleaseContractTest {
             try (Stream<Path> stream = Files.walk(root)) {
                 for (Path file : stream.filter(p -> p.toString().endsWith(".java")).toList()) {
                     String source = Files.readString(file, StandardCharsets.UTF_8);
-                    if (!source.contains(BUILD_MARKER)) {
+                    if (BUILD_MARKERS.stream().noneMatch(source::contains)) {
                         continue;
                     }
                     checked++;
@@ -80,8 +86,8 @@ class HarnessAgentReleaseContractTest {
             }
         }
 
-        assertTrue(checked >= 2,
-            "应至少扫描到 2 个真建 HarnessAgent 的测试，实际 " + checked + " —— 扫描路径可能失效了");
+        assertTrue(checked >= 4,
+            "应至少扫描到 4 个真建 HarnessAgent 的测试，实际 " + checked + " —— 扫描路径可能失效了");
 
         if (!offenders.isEmpty()) {
             fail("以下测试建了 HarnessAgent 却没有释放，后台任务会在测试结束后继续写 workspace：\n"

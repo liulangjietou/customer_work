@@ -32,6 +32,7 @@ import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import io.agentscope.core.tool.Toolkit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,6 +44,7 @@ import reactor.core.publisher.Mono;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -78,6 +80,14 @@ class PendingConfirmationReleaseTest {
 
     @TempDir
     Path workspace;
+
+    private final List<CustomerServiceService> services = new ArrayList<>();
+
+    /** Harness 智能体的后台任务会继续写工作区，不释放就会撞上临时目录清理。 */
+    @AfterEach
+    void releaseAgents() {
+        services.forEach(CustomerServiceService::flushHotAgents);
+    }
 
     /** 离线工具：只数真实执行了几次。 */
     public class TransferTools {
@@ -167,8 +177,11 @@ class PendingConfirmationReleaseTest {
             new ContextMemoryFactory(properties, model), mock(MultiAgentOrchestrator.class), stateStore, permission,
             model, properties, new HarnessMemorySyncService(new InMemoryHarnessMemoryStore(), properties),
             mock(MemoryConsentService.class));
-        return new CustomerServiceService(factory, harnessFactory, mock(SessionStateManager.class), properties,
-            new MemorySubjectResolver(), empty(), empty(), empty(), empty(), empty(), empty(), empty());
+        CustomerServiceService service = new CustomerServiceService(factory, harnessFactory,
+            mock(SessionStateManager.class), properties, new MemorySubjectResolver(),
+            empty(), empty(), empty(), empty(), empty(), empty(), empty());
+        services.add(service);
+        return service;
     }
 
     private ReActAgent agent(CustomerWorkProperties properties, PermissionContextState permission) {
