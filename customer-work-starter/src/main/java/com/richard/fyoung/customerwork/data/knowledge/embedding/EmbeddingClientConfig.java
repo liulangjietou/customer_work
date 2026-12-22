@@ -14,10 +14,10 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 向量客户端的默认装配，语义缓存与受管知识库共用。
+ * 向量客户端的默认装配，语义缓存、受管知识库与长期记忆按意思召回共用。
  *
  * <p>此前它只在语义缓存开启时装配，于是只配 {@code rag.provider=managed} 会因为缺少向量客户端而启动失败，
- * 必须顺带打开一个不相干的缓存开关。两个使用方任一启用即装配；都没启用时不建用不上的 HTTP 客户端。</p>
+ * 必须顺带打开一个不相干的缓存开关。使用方任一启用即装配；都没启用时不建用不上的 HTTP 客户端。</p>
  *
  * <p>API Key 每次现取，配合 Nacos 热更新与密钥轮换。端点与维度沿用
  * {@code customer-work.semantic-cache.embedding-*}。下游要换向量源，声明自己的
@@ -58,6 +58,10 @@ public class EmbeddingClientConfig {
 
         @ConditionalOnProperty(prefix = "customer-work.rag", name = "provider", havingValue = KnowledgeProviders.MANAGED)
         static class ManagedKnowledgeSelected {
+        }
+
+        @ConditionalOnProperty(prefix = "customer-work.memory", name = "semantic-recall-enabled", havingValue = "true")
+        static class SemanticMemoryRecallEnabled {
         }
     }
 }

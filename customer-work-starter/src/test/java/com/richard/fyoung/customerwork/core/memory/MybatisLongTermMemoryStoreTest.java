@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -115,6 +116,24 @@ class MybatisLongTermMemoryStoreTest {
         store.erase(scopeId);
 
         assertEquals(0, store.size(scopeId));
+    }
+
+    /** 列排序规则不区分大小写，只有大小写不同的另一条不能被连带删掉；别的分区也不受影响。 */
+    @Test
+    void eraseFact_shouldRemoveOnlyExactFactInScope() {
+        String otherScope = "scope-" + UUID.randomUUID();
+        store.add(scopeId, "型号 abc");
+        store.add(scopeId, "型号 ABC");
+        store.add(otherScope, "型号 abc");
+        try {
+            assertTrue(store.eraseFact(scopeId, " 型号 abc "));
+
+            assertEquals(List.of("型号 ABC"), store.list(scopeId, 10));
+            assertEquals(1, store.size(otherScope));
+            assertFalse(store.eraseFact(scopeId, "型号 abc"), "已经不存在时如实返回 false");
+        } finally {
+            store.clear(otherScope);
+        }
     }
 
     private static boolean reachable(String host, int port) {

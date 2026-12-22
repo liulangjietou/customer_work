@@ -143,7 +143,7 @@ class CustomerServiceControllerTest {
     @Test
     void classifyIntent_shouldReturnStructuredResult() {
         when(service.classifyIntent(anyString(), anyString()))
-            .thenReturn(Mono.just(new IntentResult("refund", "20260613001", true, "用户要求退款")));
+            .thenReturn(Mono.just(new IntentResult("refund", "20260613001", true, "用户要求退款", 0.9)));
 
         webTestClient.post().uri("/api/customer/intent")
             .bodyValue(new ChatRequest("u1", "这个订单我要退款"))

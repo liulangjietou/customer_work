@@ -412,5 +412,7 @@ export interface MemoryConsent {
 export interface MemoryList {
   memories: string[]
   facts: string[]
+  /** 助手整理出的用户画像，未启用时为空串 */
+  profile: string
   count: number
 }

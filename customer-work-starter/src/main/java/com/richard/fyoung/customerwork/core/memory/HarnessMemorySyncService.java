@@ -46,7 +46,7 @@ public class HarnessMemorySyncService {
     private static final Logger log = LoggerFactory.getLogger(HarnessMemorySyncService.class);
 
     /** 主体工作区的父目录名。 */
-    private static final String SUBJECTS_DIR = "subjects";
+    private static final String SUBJECTS_DIR = "memory-subjects";
     /** 框架存放按日要点的目录名，与 {@code WorkspaceManager#getMemoryDir} 一致。 */
     private static final String LEDGER_DIR = "memory";
     /** 上一次同步内容的指纹，用来区分"本地有新内容"与"别的副本更新过"。 */

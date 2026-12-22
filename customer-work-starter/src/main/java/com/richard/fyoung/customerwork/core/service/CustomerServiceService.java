@@ -730,7 +730,8 @@ public class CustomerServiceService {
                         ctx.put(ConversationTurn.class, ConversationTurn.unattended(sessionId));
                         String prompt = "请判断以下用户消息的意图，并调用工具输出结构化结果，不要直接用文本回答。"
                             + "必须调用一次生成结构化响应的工具，且 intent 字段只能是"
-                            + " presale/consult/order/refund/complaint/other 之一。"
+                            + " presale/consult/order/refund/complaint/other 之一；"
+                            + "confidence 填 0 到 1 的把握程度，拿不准或同时涉及多类诉求时给低值。"
                             + "待分类的用户消息：" + userText;
                         return intentAgent.call(prompt, IntentResult.class, ctx)
                             .map(msg -> msg.hasStructuredData()
@@ -753,7 +754,7 @@ public class CustomerServiceService {
         log.info("[session {}] intent classify fallback to other, code={}, reason={}",
             sessionId, "INTENT_CLASSIFY_FALLBACK", reason);
         incr(M_INTENT_CLASSIFY_ERRORS);
-        return new IntentResult("other", "", false, "意图识别未命中，转人工兜底");
+        return new IntentResult("other", "", false, "意图识别未命中，转人工兜底", 0d);
     }
 
     /**

@@ -10,6 +10,7 @@ const {
   fetchMyMemoriesMock,
   deleteMyMemoriesMock,
   exportMyMemoriesMock,
+  forgetMemoryMock,
   showToastMock,
   showConfirmDialogMock,
 } = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ const {
   fetchMyMemoriesMock: vi.fn(),
   deleteMyMemoriesMock: vi.fn(),
   exportMyMemoriesMock: vi.fn(),
+  forgetMemoryMock: vi.fn(),
   showToastMock: vi.fn(),
   showConfirmDialogMock: vi.fn(),
 }))
@@ -29,6 +31,7 @@ vi.mock('@/api/privacy', () => ({
   fetchMyMemories: fetchMyMemoriesMock,
   deleteMyMemories: deleteMyMemoriesMock,
   exportMyMemories: exportMyMemoriesMock,
+  forgetMemory: forgetMemoryMock,
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ back: vi.fn() }) }))
 vi.mock('vant', () => ({ showToast: showToastMock, showConfirmDialog: showConfirmDialogMock }))
@@ -41,7 +44,7 @@ const globalOptions = {
     'van-cell-group': { template: '<div><slot /></div>' },
     'van-cell': {
       props: ['title'],
-      template: '<div class="cell"><span class="cell-title">{{ title }}</span><slot name="label" /><slot name="right-icon" /></div>',
+      template: '<div class="cell"><span class="cell-title">{{ title }}<slot name="title" /></span><slot name="label" /><slot name="right-icon" /></div>',
     },
     'van-tag': { template: '<span><slot /></span>' },
     'van-button': { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot /></button>' },
@@ -62,7 +65,7 @@ function consent(granted: boolean): MemoryConsent {
   }
 }
 
-const memories: MemoryList = { memories: ['常用地址：望京'], facts: ['偏好短回复'], count: 2 }
+const memories: MemoryList = { memories: ['常用地址：望京'], facts: ['偏好短回复'], profile: '', count: 2 }
 
 describe('PrivacyMemory', () => {
   beforeEach(() => {
@@ -175,6 +178,50 @@ describe('PrivacyMemory', () => {
     expect(click).toHaveBeenCalledTimes(1)
     const blob = createObjectURL.mock.calls[0][0] as Blob
     expect(JSON.parse(await blob.text())).toEqual({ memories: ['常用地址：望京'] })
+  })
+
+  it('删除一条后只重新读取内容，不影响授权', async () => {
+    fetchMemoryConsentMock.mockResolvedValue(consent(true))
+    fetchMyMemoriesMock
+      .mockResolvedValueOnce({ ...memories, facts: ['常用地址：望京', '偏好短回复'], count: 3 })
+      .mockResolvedValue({ memories: [], facts: ['偏好短回复'], profile: '', count: 1 })
+    forgetMemoryMock.mockResolvedValue({ deleted: true })
+
+    const wrapper = mount(PrivacyMemoryView, { global: globalOptions })
+    await flushPromises()
+    expect(wrapper.text().split('常用地址：望京')).toHaveLength(2)
+    await wrapper.find('[aria-label="删除记忆：常用地址：望京"]').trigger('click')
+    await flushPromises()
+
+    expect(forgetMemoryMock).toHaveBeenCalledExactlyOnceWith('常用地址：望京')
+    expect(deleteMyMemoriesMock).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('常用地址：望京')
+    expect(wrapper.text()).toContain('偏好短回复')
+  })
+
+  it('取消确认时不删除', async () => {
+    fetchMemoryConsentMock.mockResolvedValue(consent(true))
+    fetchMyMemoriesMock.mockResolvedValue(memories)
+    showConfirmDialogMock.mockRejectedValue(new Error('cancel'))
+
+    const wrapper = mount(PrivacyMemoryView, { global: globalOptions })
+    await flushPromises()
+    await wrapper.find('[aria-label="删除记忆：偏好短回复"]').trigger('click')
+    await flushPromises()
+
+    expect(forgetMemoryMock).not.toHaveBeenCalled()
+  })
+
+  it('只有助手整理的印象时也展示，并能清空', async () => {
+    fetchMemoryConsentMock.mockResolvedValue(consent(true))
+    fetchMyMemoriesMock.mockResolvedValue({ memories: [], facts: [], profile: '- 住在杭州', count: 0 })
+
+    const wrapper = mount(PrivacyMemoryView, { global: globalOptions })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('- 住在杭州')
+    expect(wrapper.text()).not.toContain('暂无内容')
+    expect(wrapper.text()).toContain('清空已记住的内容')
   })
 
   it('加载失败时给出重试入口', async () => {

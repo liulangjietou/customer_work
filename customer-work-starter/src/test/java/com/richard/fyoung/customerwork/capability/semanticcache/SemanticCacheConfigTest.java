@@ -91,6 +91,13 @@ class SemanticCacheConfigTest {
     }
 
     @Test
+    void semanticMemoryRecall_shouldProvideEmbeddingClientWithoutSemanticCache() {
+        runner()
+            .withPropertyValues("customer-work.memory.semantic-recall-enabled=true")
+            .run(context -> assertEquals(1, context.getBeanNamesForType(EmbeddingClient.class).length));
+    }
+
+    @Test
     void customEmbeddingClient_shouldWin() {
         EmbeddingClient custom = mock(EmbeddingClient.class);
         runner()

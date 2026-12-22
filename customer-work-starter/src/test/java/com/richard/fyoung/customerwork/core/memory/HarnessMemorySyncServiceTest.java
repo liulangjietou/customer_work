@@ -51,6 +51,29 @@ class HarnessMemorySyncServiceTest {
         assertEquals("今天退耳机", read(serviceB, "ns/memory/2026-12-22.md"));
     }
 
+    /** 多租户下框架目录名取的是租户，同租户两个用户的相对路径完全一样，只能靠各自的工作区隔开。 */
+    @Test
+    void sameTenantUsers_shouldNotShareMemory() throws IOException {
+        MemorySubjectKey other = new MemorySubjectKey("default", MemorySubjectType.USER,
+            "1002", MemorySubjectResolver.CUSTOMER_SERVICE_AGENT);
+        write(serviceA, "default/MEMORY.md", "甲住杭州");
+        serviceA.sync(SUBJECT);
+
+        serviceA.sync(other);
+        assertEquals("", serviceA.view(other));
+
+        Path otherFile = serviceA.workspaceOf(other).resolve("default/MEMORY.md");
+        Files.createDirectories(otherFile.getParent());
+        Files.writeString(otherFile, "乙住北京");
+        serviceA.sync(other);
+        serviceA.sync(SUBJECT);
+        assertEquals("甲住杭州", serviceA.view(SUBJECT));
+        assertEquals("乙住北京", serviceA.view(other));
+
+        serviceA.erase(SUBJECT);
+        assertEquals("乙住北京", Files.readString(otherFile), "清除一个用户不能动到另一个用户");
+    }
+
     @Test
     void unchangedLocal_shouldNotWriteStore_andShouldTakeRemoteUpdate() throws IOException {
         write(serviceA, "ns/MEMORY.md", "第一版");

@@ -90,7 +90,7 @@ class IntentClassificationGovernanceTest {
         IntentResult result = service(classifierModel(validCall())).classifyIntent(SESSION, USER_TEXT)
             .block(TIMEOUT);
 
-        assertEquals(new IntentResult("refund", "", true, SUMMARY), result, "结构化结果应原样交给调用方");
+        assertEquals(new IntentResult("refund", "", true, SUMMARY, null), result, "结构化结果应原样交给调用方");
         verify(handoffService, never()).create(anyString(), anyString());
         assertEquals(0.0, registry.counter(M_CLAIM, "stage", "final").count(), "转述用户原话不是对用户的断言");
         verify(auditSink, never()).record(eq(AUDIT_CLAIM), anyMap());

@@ -27,9 +27,9 @@ import java.util.stream.Collectors;
  *       否则长查询天然拿高分，topK 的截断点就会随查询长度漂移。</li>
  * </ol>
  *
- * <p><b>仍不是语义检索</b>：同义改写（「忌口」vs「过敏」）依然召不回。真正的向量召回需要给
- * {@code cw_long_term_memory} 加向量列、每条事实入库时调一次 embedding，是独立的一件事；
- * {@code EmbeddingClient} 在本包内至今零引用，那条路要连迁移一起评估。</p>
+ * <p><b>仍不是语义检索</b>：同义改写（「忌口」vs「过敏」）依然召不回。
+ * 需要时开启 {@code customer-work.memory.semantic-recall-enabled}，由
+ * {@link SemanticLongTermMemoryStore} 在字面结果之后按向量相似度补齐。</p>
  *
  * <p>{@link InMemoryLongTermMemoryStore} 与 {@link MybatisLongTermMemoryStore} 共用这一份——
  * 两个实现的召回结果必须一致，切换 {@code store-mode} 不该改变智能体读到的记忆，

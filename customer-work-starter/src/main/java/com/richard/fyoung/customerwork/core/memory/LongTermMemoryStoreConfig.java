@@ -2,6 +2,7 @@ package com.richard.fyoung.customerwork.core.memory;
 
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
 import com.richard.fyoung.customerwork.core.memory.mapper.LongTermMemoryMapper;
+import com.richard.fyoung.customerwork.data.knowledge.embedding.EmbeddingClient;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.MemoryProperties;
 import org.slf4j.Logger;
@@ -32,8 +33,26 @@ public class LongTermMemoryStoreConfig {
     @Bean
     @ConditionalOnMissingBean(LongTermMemoryStore.class)
     public LongTermMemoryStore longTermMemoryStore(CustomerWorkProperties properties,
-                                                   ObjectProvider<LongTermMemoryMapper> mapperProvider) {
+                                                   ObjectProvider<LongTermMemoryMapper> mapperProvider,
+                                                   ObjectProvider<EmbeddingClient> embeddingProvider) {
         MemoryProperties cfg = properties.getMemory();
+        LongTermMemoryStore store = baseStore(cfg, mapperProvider);
+        if (!cfg.isSemanticRecallEnabled()) {
+            return store;
+        }
+        EmbeddingClient embeddingClient = embeddingProvider.getIfAvailable();
+        if (embeddingClient == null) {
+            log.error("semantic memory recall enabled but no EmbeddingClient available, code={}",
+                "LTM-SEMANTIC-NO-EMBEDDING");
+            return store;
+        }
+        log.info("long-term memory semantic recall enabled, embeddingModel={}, minScore={}, candidateLimit={}",
+            embeddingClient.modelName(), cfg.getSemanticRecallMinScore(), cfg.getSemanticRecallCandidateLimit());
+        return new SemanticLongTermMemoryStore(store, embeddingClient,
+            cfg.getSemanticRecallCandidateLimit(), cfg.getSemanticRecallMinScore());
+    }
+
+    private LongTermMemoryStore baseStore(MemoryProperties cfg, ObjectProvider<LongTermMemoryMapper> mapperProvider) {
         if (StoreModes.isMemory(cfg.getStoreMode())) {
             log.info("long-term memory store: memory (进程内，重启不保留，生产建议 store-mode=jdbc)");
             return new InMemoryLongTermMemoryStore();

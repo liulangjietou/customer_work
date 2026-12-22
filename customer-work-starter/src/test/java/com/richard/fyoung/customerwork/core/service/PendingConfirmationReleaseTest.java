@@ -7,6 +7,7 @@ import com.richard.fyoung.customerwork.core.agent.MultiAgentOrchestrator;
 import com.richard.fyoung.customerwork.core.memory.ContextMemoryFactory;
 import com.richard.fyoung.customerwork.core.memory.HarnessMemorySyncService;
 import com.richard.fyoung.customerwork.core.memory.InMemoryHarnessMemoryStore;
+import com.richard.fyoung.customerwork.core.memory.MemoryConsentService;
 import com.richard.fyoung.customerwork.core.memory.MemorySubjectResolver;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.PermissionConfig;
@@ -164,7 +165,8 @@ class PendingConfirmationReleaseTest {
         Model model = scriptedModel();
         HarnessAgentFactory harnessFactory = new HarnessAgentFactory(factory,
             new ContextMemoryFactory(properties, model), mock(MultiAgentOrchestrator.class), stateStore, permission,
-            model, properties, new HarnessMemorySyncService(new InMemoryHarnessMemoryStore()));
+            model, properties, new HarnessMemorySyncService(new InMemoryHarnessMemoryStore(), properties),
+            mock(MemoryConsentService.class));
         return new CustomerServiceService(factory, harnessFactory, mock(SessionStateManager.class), properties,
             new MemorySubjectResolver(), empty(), empty(), empty(), empty(), empty(), empty(), empty());
     }

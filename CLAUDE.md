@@ -38,6 +38,16 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-22 记忆与意图把握程度（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
+  starter @S@/6 skip、app-server @P@、customer-channel 82、admin @A@/1 skip、gateway 1，**合计 @T@**
+  （排除 `RedisSessionPersistenceTest`，在合入同日前七批的 `integration/gap-fixes` 上实测）。三条经验：
+  ① **框架目录名取 `RuntimeContext.userId`，多租户下它是租户不是用户**：分层记忆因此曾全体用户共用一份。
+  现在每个记忆主体一个独立工作区，存储键用 `MemorySubjectKey#scopeId()`；同步、授权、擦除都收在
+  `HarnessMemorySyncService`，不要再自己拼路径。变异测试发现最初的用例照不出“共用目录”，已补同租户双用户用例；
+  ② **给 `LongTermMemoryStore` / `FactLog` 加方法要同时改 `SemanticLongTermMemoryStore`**：它是装饰器，
+  漏转发带默认实现的方法不会编译报错；
+  ③ **分支各自全绿不等于合在一起能编译**：改了公共构造方法后，别的分支新增的测试会在合并后才报错，git 不提示冲突。
+
 - 2026-12-22 退款 / 转人工卡死会话修复（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块 0 失败 0 错误，
   starter 2395/6 skip、app-server 306、customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5074**
   （排除 `RedisSessionPersistenceTest`）。本批次自身加 starter **+7**、app-server **+2**。两条约定：

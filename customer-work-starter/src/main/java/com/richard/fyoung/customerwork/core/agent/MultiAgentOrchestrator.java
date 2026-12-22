@@ -427,8 +427,14 @@ public class MultiAgentOrchestrator {
                 router -> AgentResourceCloser.closeQuietly(router, "multi-agent-router"))
             .map(message -> message.getStructuredData(IntentResult.class))
             .map(intent -> {
+                if (intent.lessConfidentThan(properties.getMultiAgent().getRouteMinConfidence())) {
+                    log.info("multi-agent routing: low confidence, use all experts, intent={}, confidence={}",
+                        intent.intent(), intent.confidence());
+                    recordRoute("low-confidence", all.size());
+                    return all;
+                }
                 List<ReActAgent> picked = expertsForIntent(intent.intent(), all);
-                log.info("multi-agent routing: intent={}, picked={}", intent.intent(),
+                log.info("multi-agent routing: intent={}, confidence={}, picked={}", intent.intent(), intent.confidence(),
                     picked.stream().map(ReActAgent::getName).collect(Collectors.toList()));
                 recordRoute(intent.intent(), picked.size());
                 return picked;
@@ -567,7 +573,8 @@ public class MultiAgentOrchestrator {
         ReActAgent.Builder builder = ReActAgent.builder()
             .name("RouterAgent")
             .sysPrompt("你是客服分诊器。判断用户消息意图并归类为：order（订单/物流）、refund（退款/售后）、"
-                + "complaint（投诉）、consult（政策咨询）、other。只输出结构化结果，不要调用工具。")
+                + "complaint（投诉）、consult（政策咨询）、other。confidence 填 0 到 1 的把握程度，拿不准或同时涉及多类诉求时给低值。"
+                + "只输出结构化结果，不要调用工具。")
             .model(model)
             .toolkit(new ManagedToolkit())
             .maxIters(1);
