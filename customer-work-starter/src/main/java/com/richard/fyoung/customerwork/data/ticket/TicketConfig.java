@@ -2,12 +2,14 @@ package com.richard.fyoung.customerwork.data.ticket;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
+import com.richard.fyoung.customerwork.core.runtime.SchedulerLease;
 import com.richard.fyoung.customerwork.data.outbox.OutboxHandler;
 import com.richard.fyoung.customerwork.data.outbox.OutboxService;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.transaction.CustomerWorkTransactionExecutor;
 import com.richard.fyoung.customerwork.data.ticket.mapper.TicketEventMapper;
 import com.richard.fyoung.customerwork.data.ticket.mapper.TicketMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -77,7 +79,10 @@ public class TicketConfig {
 
     @Bean
     @ConditionalOnMissingBean(TicketSlaScheduler.class)
-    public TicketSlaScheduler ticketSlaScheduler(CustomerWorkProperties properties, TicketService ticketService) {
-        return new TicketSlaScheduler(properties, ticketService);
+    public TicketSlaScheduler ticketSlaScheduler(CustomerWorkProperties properties, TicketService ticketService,
+                                                 ObjectProvider<SchedulerLease> schedulerLeaseProvider,
+                                                 ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        return new TicketSlaScheduler(properties, ticketService,
+            schedulerLeaseProvider.getIfAvailable(), meterRegistryProvider.getIfAvailable());
     }
 }

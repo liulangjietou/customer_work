@@ -76,6 +76,13 @@
   `rag.provider=managed` 单独开启会起不来，现由 `EmbeddingClientConfig` 按两个使用方判定；
   ④ **Playwright 的筛选词按完整路径匹配**：工作树目录名带 `knowledge` 时，`playwright test knowledge` 会跑全部用例，
   要写准确的文件路径。
+- 2026-12-22 自动关单口径与工单超时告警（无迁移）：全模块 BUILD SUCCESS，starter 2393/6 skip、app-server 304、
+  customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5070**（排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **空闲自动关单只针对智能体独自接待的工单**，等人工、人工处理中、挂起的一律不自动关；
+  ② **定时巡检没有登录人，必须先跨租户列出租户、再逐个恢复上下文**，否则开启多租户后整轮查询报错；
+  ③ 工单超时只有 `TicketSlaScheduler` 一处判定并计入 `customerwork.handoff.sla.breach`，
+  原 `HandoffSlaScheduler` 从未被调度过、告警恒为 0，已删除。**给调度器加可选协作者时，要断言它在真实装配里非空**——
+  多副本互斥就是装配时漏传、单测注了 mock 而没发现。
 
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，

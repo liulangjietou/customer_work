@@ -228,7 +228,7 @@ public class Ticket {
      *
      * <p>与 {@link #close(String)} 的差异：close 只放行 AI_SERVING/RESOLVED/WAITING_CONFIRM 三个
      * 前置态（下游用户主动关单依赖此约束）；forceClose 覆盖 WAITING_AGENT/PROCESSING/ON_HOLD 等
-     * 人工链路中的态，专供空闲超时自动结束与用户强制结束使用。已 CLOSED 再强关 fast-fail（幂等无意义）。</p>
+     * 人工链路中的态，专供用户强制结束与 AI 自助会话空闲结束使用。已 CLOSED 再强关 fast-fail（幂等无意义）。</p>
      */
     public void forceClose(String reason) {
         if (status == TicketStatus.CLOSED) {
@@ -238,6 +238,17 @@ public class Ticket {
         this.resolveNote = reason;
         this.closedAtMs = System.currentTimeMillis();
         touch();
+    }
+
+    /**
+     * 是否为用户已离开的 AI 自助会话。
+     *
+     * <p>只看 AI_SERVING：转人工之后用户本来就在等人，不说话不代表离开；待确认工单另有自动确认期限。</p>
+     */
+    public boolean isAbandonedSelfService(long activeBeforeMs) {
+        // 历史数据没有记录用户活跃时间，用最后更新时间代替
+        long lastActiveMs = lastUserActiveAtMs > 0 ? lastUserActiveAtMs : updatedAtMs;
+        return status == TicketStatus.AI_SERVING && lastActiveMs < activeBeforeMs;
     }
 
     /** 重新打开：RESOLVED | CLOSED → WAITING_AGENT（reopen 计数 +1，清坐席、刷新排队时间戳）。 */

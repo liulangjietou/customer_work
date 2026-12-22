@@ -86,4 +86,8 @@
           AND status = 'WAITING_AGENT'
     </update>
 
+
+    <select id="selectActiveTenants" resultType="java.lang.String">
+        SELECT DISTINCT tenant_id FROM cw_ticket WHERE status != 'CLOSED'
+    </select>
 </mapper>
