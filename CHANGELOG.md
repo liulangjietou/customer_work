@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 清理与监控
+
+- 新增 5 条告警：无依据的资金承诺、会话状态写入冲突、频繁达到推理上限、租户配额触顶、会诊专家失败率过高；
+  新增「回答质量」看板，可靠投递看板补上写入量与新增死信。
+- 修复「可靠投递」看板引用了不存在的数据源、一直没有数据的问题。
+- 修复 MCP 契约告警漏掉进程启动后的第一次变化。告警规则附带行为测试。
+- 邮件发件人名称 `admin.notification.mail.from-name` 开始生效，此前配置了也不显示。
+- **移除**从未接线的类 `ModelCostCircuitBreaker`、`GlobalHookRegistry`、`SkillVersionManager`、`BoundedIdDeduplicator`，
+  以及无人读取的配置 `model.cost-control.*`、`model.token-warn-threshold`、`hooks.masking.mask-tool-results`、
+  `hooks.self-correction.max-corrections`。配置文件里残留这些键不影响启动。
+
 ### 渠道接入：企业微信与图片消息
 
 - 渠道接入新增企业微信自建应用：回调收消息，应用消息回复，只接受加密回调。后台「渠道接入」里此前是“即将支持”。

@@ -43,13 +43,6 @@ customer-work:
     enable-search:          # DashScope 联网搜索（仅 dashscope）
     enable-thinking:        # DashScope 深度思考（仅 dashscope）
     embedding-name: text-embedding-v3
-    # 单次请求 token 用量告警阈值（0=关闭）：超过打 WARN，便于成本护栏
-    token-warn-threshold: 0
-    # 成本熔断：按分钟/小时窗口限制 token 消耗量，超限拒绝请求防刷量打爆成本
-    cost-control:
-      enabled: false
-      max-tokens-per-minute: 100000   # 每分钟最大 token 消耗；超限熔断
-      max-tokens-per-hour: 1000000     # 每小时最大 token 消耗；超限熔断
     # 私有化兜底：主模型失败时自动切换（典型：云端主模型 + 本地 Ollama 兜底）
     fallback:
       enabled: false
@@ -307,8 +300,6 @@ customer-work:
       mask-bank-card: true
       mask-email: true
       extra-patterns: []
-      # 是否对工具返回结果在进入上下文前脱敏（可能影响模型可用信息）。默认关闭
-      mask-tool-results: false
     audit:
       # 合规审计：把工具调用与最终决策写入只追加审计轨迹（默认 logger=customer-work.audit）。默认关闭
       enabled: false
@@ -318,7 +309,6 @@ customer-work:
       # 资金结论闸门：智能体凭空说「已退款」时拦下、追加澄清并转人工。默认开启
       # （2026-09-09 由关改开：它拦的是直接的客诉与合规风险，不该是一个需要有人想起来去打开的开关）
       enabled: true
-      max-corrections: 1
     tool-guard:
       # 工具护栏：执行前注入公共参数 / 对数值参数做上限钳制（PreActingEvent.setToolUse）。默认关闭
       enabled: false

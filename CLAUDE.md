@@ -1020,7 +1020,6 @@ mvn -gs scripts/settings-central-direct.xml -s scripts/settings-central-direct.x
   `ModelConfigAccess`，禁止业务代码直接注入 `AiModelConfigMapper`；异步消费前还必须显式传播
   `TenantContext`，否则运行时访问器会 fail-closed。
 - **水平扩展（B2 起）**：限流、租户配额与主体配额共用 `WindowCounter` SPI、会话串行锁走 `SessionLock` SPI；
-  `ModelCostCircuitBreaker` 当前没有生产调用方，不能算作已接线的成本保护，
   默认进程内，多副本部署切 `customer-work.distributed.{counter-mode,session-lock-mode}=redis`。
   两条约定：① Redis 实现失败一律**降级进程内**而非放行（保护性能力不能因基础设施故障消失）；
   ② 会话锁必须用 `RPermitExpirableSemaphore` 而非 `RLock`——加锁在 Reactor 链、释放在 `doFinally`，

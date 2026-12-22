@@ -7,7 +7,7 @@
       "type": "timeseries",
       "title": "Outbox 队列深度",
       "description": "pending 持续增长表示 Handler 或下游异常；abandoned 必须人工补偿。",
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "datasource": {"type": "prometheus", "uid": "customerwork-prometheus"},
       "targets": [{"expr": "sum(customerwork_outbox_depth) by (status)", "legendFormat": "{{status}}", "refId": "A"}],
       "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}
@@ -16,7 +16,7 @@
       "type": "timeseries",
       "title": "死信队列深度",
       "description": "每条死信都代表已发生过业务失败；abandoned 需运营介入。",
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "datasource": {"type": "prometheus", "uid": "customerwork-prometheus"},
       "targets": [{"expr": "sum(customerwork_deadletter_depth) by (status)", "legendFormat": "{{status}}", "refId": "A"}],
       "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []},
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}
@@ -24,16 +24,16 @@
     {
       "type": "timeseries",
       "title": "Outbox 投递速率",
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"expr": "sum(rate(customerwork_outbox_deliveries_total[5m])) by (result)", "legendFormat": "{{result}}", "refId": "A"}],
+      "datasource": {"type": "prometheus", "uid": "customerwork-prometheus"},
+      "targets": [{"expr": "sum(rate(customerwork_outbox_deliveries_total[5m])) by (result)", "legendFormat": "{{result}}", "refId": "A"}, {"expr": "sum(rate(customerwork_outbox_published_total[5m]))", "legendFormat": "写入", "refId": "B"}],
       "fieldConfig": {"defaults": {"min": 0, "unit": "ops"}, "overrides": []},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}
     },
     {
       "type": "timeseries",
       "title": "死信重投速率",
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"expr": "sum(rate(customerwork_deadletter_retries_total[5m])) by (result)", "legendFormat": "{{result}}", "refId": "A"}],
+      "datasource": {"type": "prometheus", "uid": "customerwork-prometheus"},
+      "targets": [{"expr": "sum(rate(customerwork_deadletter_retries_total[5m])) by (result)", "legendFormat": "{{result}}", "refId": "A"}, {"expr": "sum(rate(customerwork_deadletter_recorded_total[5m]))", "legendFormat": "新增死信", "refId": "B"}],
       "fieldConfig": {"defaults": {"min": 0, "unit": "ops"}, "overrides": []},
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}
     }

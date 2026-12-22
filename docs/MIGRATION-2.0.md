@@ -114,7 +114,7 @@ mvn -s settings-central-direct.xml clean test
 - **语义降级说明**：1.x `SelfCorrectionHook.gotoReasoning(强制重新推理)` 与 `HumanApprovalHook.stopAgent()`
   在中间件模型下无等价语义 —— "涉资金硬约束 / 工具放行闸门"已上升为框架原生 **Permission System**（ask/deny 规则），
   两个中间件退化为"检测 + 告警"，与 Permission 形成双层。
-- `GlobalHookRegistry` 保留：系统级热插拔在 2.0 仍只有 `AgentBase.addSystemHook` 一种 API。
+- `GlobalHookRegistry` 已删除：它依赖的 `AgentBase.addSystemHook` 被框架标记为待移除，且项目内没有调用方。
 
 ### 7.2 Harness 深度能力（Harness 工程化）
 `HarnessAgentFactory` 经 `HarnessAgent.Builder.fromAgent(...)` 叠加（均 `customer-work.harness.*` 配置化）：

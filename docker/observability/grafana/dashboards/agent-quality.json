@@ -1,0 +1,524 @@
+{
+  "id": null,
+  "uid": "customerwork-agent-quality",
+  "title": "回答质量",
+  "description": "无依据承诺、会话冲突、推理上限、配额降级、缓存、会诊与外部判定。对应功能未开启时面板为空。",
+  "tags": [
+    "customer-work",
+    "quality"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "editable": true,
+  "graphTooltip": 1,
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "无依据资金承诺（近1h）",
+      "description": "sum(increase(customerwork_selfcorrection_unverified_claim_total[1h])) by (stage)",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_selfcorrection_unverified_claim_total[1h])) by (stage)",
+          "legendFormat": "{{stage}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "会话状态写入冲突（近1h）",
+      "description": "sum(increase(customerwork_agent_state_conflicts_total[1h])) by (owner)",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_agent_state_conflicts_total[1h])) by (owner)",
+          "legendFormat": "{{owner}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "推理上限 / 重复调用工具（近1h）",
+      "description": "sum(increase(customerwork_agent_iters_exhausted_total[1h])) by (job)\nsum(increase(customerwork_agent_toolcall_repeated_total[1h])) by (job)",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_agent_iters_exhausted_total[1h])) by (job)",
+          "legendFormat": "达到上限 {{job}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_agent_toolcall_repeated_total[1h])) by (job)",
+          "legendFormat": "重复调用 {{job}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "租户配额降级（近1h）",
+      "description": "sum(increase(customerwork_quota_degrade_total[1h])) by (job)",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_quota_degrade_total[1h])) by (job)",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "推理 / 工具耗时 P95",
+      "description": "histogram_quantile(0.95, sum(rate(customerwork_agent_latency_reasoning_seconds_bucket[5m])) by (le, job))\nhistogram_quantile(0.95, sum(rate(customerwork_agent_latency_tool_seconds_bucket[5m])) by (le, job))",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum(rate(customerwork_agent_latency_reasoning_seconds_bucket[5m])) by (le, job))",
+          "legendFormat": "推理 {{job}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum(rate(customerwork_agent_latency_tool_seconds_bucket[5m])) by (le, job))",
+          "legendFormat": "工具 {{job}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "语义缓存查询结果",
+      "description": "sum(rate(customerwork_semanticcache_lookup_total[5m])) by (result)",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(rate(customerwork_semanticcache_lookup_total[5m])) by (result)",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "会诊路由意图（近1h）",
+      "description": "sum(increase(customerwork_mas_route_total[1h])) by (intent)",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_mas_route_total[1h])) by (intent)",
+          "legendFormat": "{{intent}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "专家调用结果",
+      "description": "sum(rate(customerwork_mas_expert_seconds_count[5m])) by (expert, outcome)",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(rate(customerwork_mas_expert_seconds_count[5m])) by (expert, outcome)",
+          "legendFormat": "{{expert}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Jev 调用与判定",
+      "description": "sum(rate(customerwork_typesafe_calls_total[5m])) by (result)\nsum(rate(customerwork_typesafe_decisions_total[5m])) by (point, result)",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(rate(customerwork_typesafe_calls_total[5m])) by (result)",
+          "legendFormat": "调用 {{result}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(rate(customerwork_typesafe_decisions_total[5m])) by (point, result)",
+          "legendFormat": "判定 {{point}} {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "任务清单 / 图片识别备用引擎（近1h）",
+      "description": "sum(increase(customerwork_taskplan_write_total[1h])) by (job)\nsum(increase(customerwork_attachment_ocr_fallback_total[1h])) by (result)",
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "customerwork-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_taskplan_write_total[1h])) by (job)",
+          "legendFormat": "任务清单 {{job}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "customerwork-prometheus"
+          },
+          "expr": "sum(increase(customerwork_attachment_ocr_fallback_total[1h])) by (result)",
+          "legendFormat": "备用引擎 {{result}}"
+        }
+      ]
+    }
+  ]
+}

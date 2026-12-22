@@ -1,5 +1,5 @@
 # =============================================================================
-# 客服系统告警规则（14 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
+# 客服系统告警规则（19 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
 #
 #   customerwork.agent.requests / .errors / .reasoning        Counter，无 tag
 #     -> customerwork_agent_requests_total / _errors_total / _reasoning_total
@@ -31,10 +31,19 @@
 #     -> customerwork_outbox_depth / customerwork_deadletter_depth
 #     （OutboxService / DeadLetterService，pending/processing/abandoned）
 #
-# 未采用的指标：customerwork.agent.tokens（tag=type，input/output）——本次核对时代码里尚不存在，
-#   是另一个并行任务正在加的 Counter，名字已约定为 customerwork_agent_tokens_total，仅用于
-#   Grafana 仪表盘展示（见 grafana/dashboards/agent-overview.json），未纳入告警规则（避免告警依赖
-#   一个还没落地的指标导致规则常年不触发也发现不了）。
+#   customerwork.selfcorrection.unverified.claim                    Counter，tag=stage
+#     -> customerwork_selfcorrection_unverified_claim_total         （SelfCorrectionMiddleware）
+#   customerwork.agent.state.conflicts                               Counter，tag=owner
+#     -> customerwork_agent_state_conflicts_total                   （AgentStateConflictMetrics）
+#   customerwork.agent.iters.exhausted / .toolcall.repeated          Counter，无 tag
+#     -> customerwork_agent_iters_exhausted_total / _toolcall_repeated_total （LoopGuardMiddleware）
+#   customerwork.quota.degrade                                       Counter，无 tag
+#     -> customerwork_quota_degrade_total                           （CustomerServiceService）
+#   customerwork.mas.expert                                          Timer，tag=expert,outcome
+#     -> customerwork_mas_expert_seconds_count{outcome="..."}       （MultiAgentOrchestrator）
+#
+# “只要发生就告警”的规则带有 unless ... offset 分支：计数器在第一次发生时才出现，起始值就是 1，
+# 只写 increase() 会漏掉每次重启后的第一次。规则行为由 ../tests/customerwork-alerts-test.yml 验证。
 #
 # 阈值均可调，已在表达式旁注明。
 # =============================================================================
@@ -196,9 +205,64 @@ groups:
       # 14. 远端 MCP 改了工具参数，智能体按旧参数发起的调用会失败。
       #     需 admin.mcp-contract-monitor.enabled=true 才有数据（McpContractMonitor，Counter，tag=severity）。
       - alert: CustomerWorkMcpContractBreaking
-        expr: increase(customerwork_mcp_contract_drift_total{severity="BREAKING"}[1h]) > 0
+        expr: |
+          sum by (job) (increase(customerwork_mcp_contract_drift_total{severity="BREAKING"}[1h])) > 0
+          or (sum by (job) (customerwork_mcp_contract_drift_total{severity="BREAKING"}) unless sum by (job) (customerwork_mcp_contract_drift_total{severity="BREAKING"} offset 1h)) > 0
         labels:
           severity: warning
         annotations:
           summary: "[{{ $labels.job }}] MCP 工具契约出现不兼容变化"
           description: "请到后台「MCP 管理 → 契约」查看具体变化，核对受影响的智能体。"
+
+      # 15. 智能体没有查到依据就告诉用户“已退款”。已被拦下并改写，但说明提示词或工具有问题。
+      - alert: CustomerWorkUnverifiedMoneyClaim
+        expr: |
+          sum by (job) (increase(customerwork_selfcorrection_unverified_claim_total[15m])) > 0
+          or (sum by (job) (customerwork_selfcorrection_unverified_claim_total) unless sum by (job) (customerwork_selfcorrection_unverified_claim_total offset 15m)) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 智能体作出没有依据的资金承诺"
+          description: "近 15 分钟拦下 {{ $value }} 次。请按日志码 SELF_CORRECTION_ERROR 找到会话，核对退款工具与提示词。"
+
+      # 16. 同一会话被并发写入。平时应为 0，抬头通常表示会话锁因 Redis 故障退回进程内（阈值 5 可调）。
+      - alert: CustomerWorkAgentStateConflicts
+        expr: sum by (job) (increase(customerwork_agent_state_conflicts_total[10m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 会话状态写入冲突"
+          description: "近 10 分钟冲突 {{ $value }} 次，部分对话记录可能被覆盖。请检查 Redis 与 customer-work.distributed.session-lock-mode。"
+
+      # 17. 智能体用完推理次数仍没得出答案（10 分钟阈值 10 可调）。
+      - alert: CustomerWorkAgentItersExhaustedSurge
+        expr: sum by (job) (increase(customerwork_agent_iters_exhausted_total[10m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 智能体频繁达到推理上限"
+          description: "近 10 分钟 {{ $value }} 次。常见原因是工具持续报错或反复调用同一工具，请结合“重复调用”曲线排查。"
+
+      # 18. 租户配额用尽，用户收到的是兜底话术而不是模型回答。
+      - alert: CustomerWorkQuotaDegrade
+        expr: |
+          sum by (job) (increase(customerwork_quota_degrade_total[15m])) > 0
+          or (sum by (job) (customerwork_quota_degrade_total) unless sum by (job) (customerwork_quota_degrade_total offset 15m)) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 租户配额触顶"
+          description: "近 15 分钟有 {{ $value }} 次对话因配额用尽被降级。请到后台核对该租户的用量与配额。"
+
+      # 19. 多智能体会诊中专家失败率超过 20%，且窗口内至少 5 次调用，避免样本过少误报。
+      - alert: CustomerWorkExpertFailureRateHigh
+        expr: |
+          sum by (job, expert) (increase(customerwork_mas_expert_seconds_count{outcome!="success"}[10m]))
+            / sum by (job, expert) (increase(customerwork_mas_expert_seconds_count[10m])) > 0.2
+          and sum by (job, expert) (increase(customerwork_mas_expert_seconds_count[10m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 专家 {{ $labels.expert }} 失败率过高"
+          description: "近 10 分钟失败率 {{ $value | humanizePercentage }}，会诊结论会缺少该专家的意见。"

@@ -1,10 +1,15 @@
 package com.richard.fyoung.customeradmin.notify;
 
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.util.StringUtils;
+
+import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 后台唯一的邮件出口。
@@ -56,10 +61,19 @@ public class AdminMailSender {
         sender.send(message);
     }
 
-    /** 发件人：显式配置优先，留空时退回 SMTP 账号本身。 */
+    /** 发件人：显式配置优先，留空时退回 SMTP 账号本身；地址里没自带名称时补上配置的显示名。 */
     private String resolveFrom() {
-        return StringUtils.hasText(properties.getFrom())
+        String from = StringUtils.hasText(properties.getFrom())
             ? properties.getFrom() : properties.getUsername();
+        try {
+            InternetAddress address = new InternetAddress(from);
+            if (address.getPersonal() == null && StringUtils.hasText(properties.getFromName())) {
+                address.setPersonal(properties.getFromName(), StandardCharsets.UTF_8.name());
+            }
+            return address.toString();
+        } catch (AddressException | UnsupportedEncodingException e) {
+            throw new IllegalStateException("mail sender address is invalid", e);
+        }
     }
 
     /** 平台名，供邮件正文引用，避免调用方再注入一次属性类。 */

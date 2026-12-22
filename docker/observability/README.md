@@ -88,7 +88,8 @@ docker compose down -v      # 连数据卷一起清空（彻底重来）
 - **Grafana 管理员密码**：`.env` 的 `GRAFANA_ADMIN_PASSWORD` 仅在首次启动（空数据卷）时生效，
   生产环境改密后不要指望改 `.env` 就能覆盖已落盘的密码，需要配合 Grafana 自身的改密流程。
 - **告警阈值均可调**：见 `prometheus/rules/customerwork-alerts.yml` 每条规则旁的中文注释，
-  按实际流量/SLO 调整后建议先在 `docker run --entrypoint promtool ... check rules` 校验语法
+  按实际流量/SLO 调整后建议先校验语法与触发行为：
+  `docker run --rm -v "$PWD/prometheus:/p:ro" --entrypoint promtool prom/prometheus:latest test rules /p/tests/customerwork-alerts-test.yml`，
   再重启 Prometheus（`docker compose exec prometheus kill -HUP 1` 或
   `curl -X POST http://localhost:9090/-/reload`，已开 `--web.enable-lifecycle`）。
 - **告警指标前提**：`customerwork.synthetic.probe`（合成监控）与
