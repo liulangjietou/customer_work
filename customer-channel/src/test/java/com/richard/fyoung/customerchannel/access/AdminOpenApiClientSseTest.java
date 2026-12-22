@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import com.richard.fyoung.customerchannel.access.model.ChannelImage;
+import com.richard.fyoung.customerchannel.access.model.ChannelInboundMessage;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
@@ -79,6 +81,31 @@ class AdminOpenApiClientSseTest {
         String answer = client.chat("agentX", "s1", "hi", "dingtalk", "ak1", "userA", 10);
 
         assertEquals("你好世界", answer);
+    }
+
+    @Test
+    void shouldUploadImageWithSameFieldsAsAdminForm() {
+        AtomicReference<String> form = new AtomicReference<>();
+        server.createContext("/api/open/agents/agentX/chat/image", exchange -> {
+            form.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write("event: message\ndata: \"收到\"\n\nevent: done\ndata: [DONE]\n\n"
+                    .getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.start();
+
+        String answer = new AdminOpenApiClient(baseUrl, "tok").chatWithImage(
+            new ChannelInboundMessage("wecom", "ww01:1", "agentX", null, "zhangsan", false, null, null),
+            "s1", new ChannelImage(new byte[] {1}, "png"), 10);
+
+        assertEquals("收到", answer);
+        for (String field : new String[] {"sessionId", "message", "channelType", "appKey", "externalUserId", "file"}) {
+            assertTrue(form.get().contains("name=\"" + field + "\""), field);
+        }
+        assertTrue(form.get().contains("filename=\"image.png\""));
     }
 
     @Test

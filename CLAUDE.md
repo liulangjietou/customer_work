@@ -38,6 +38,67 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-22 依赖升级（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：MyBatis-Plus 3.5.17、nacos-client 3.2.3、
+  jacoco 0.8.15、两个前端与 GitHub Actions。全模块 BUILD SUCCESS，starter 2429/2 skip、app-server 319、
+  customer-channel 94、admin 2322/1 skip、gateway 1，**合计 5165**（排除 `RedisSessionPersistenceTest`；
+  本机起了 Nacos，相关门控用例真跑，故跳过数少于往批）。四条约定：
+  ① **Mapper 的 `default` 方法调用带 `@InterceptorIgnore` 的方法时，自身也必须标注**：新版执行默认方法期间会放入
+  该方法自己的忽略策略，没标注就是空策略，内层标注随之失效且不报错。`MapperInterceptorIgnoreContractTest` 守着；
+  外层已在 `CrossTenantOperations` 里的不受影响；
+  ② **SQL 解析器刻意用 `mybatis-plus-jsqlparser-4.9`**：租户过滤与数据权限都靠它改写 SQL，换 5.x 要改
+  `DataScopeInnerInterceptor` 并重新验证改写结果，不要顺手升；
+  ③ `in(...)` 改为立即解析列名，不起容器的单测要先 `TableInfoHelper.initTableInfo`；自定义 Mapper 方法不能与
+  新增的基类方法重名（`selectByIds` 因此改名 `selectForCurrentTenant`）；
+  ④ **暂不升**：Spring Boot 4 与 springdoc 3（需整体迁移）、JDK 24/26（基线是 17）、TypeScript 7（vue-tsc 不支持），
+  已在 `.github/dependabot.yml` 忽略，条件具备后删掉对应项。
+
+- 2026-12-22 清理死代码与补齐告警（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
+  starter 2427/6 skip、app-server 319、customer-channel 94、admin 2322/1 skip、gateway 1，**合计 5163**
+  （排除 `RedisSessionPersistenceTest`；条数减少来自随死代码一起删除的专属用例）。三条经验：
+  ① **`increase()` 看不到序列的首次出现**：计数器第一次被创建时直接是 1，没有前值可减，「只要发生就告警」的规则
+  恰好漏掉第一次。这类规则要加 `unless ... offset` 分支，并用 `promtool test rules` 验证
+  （`docker/observability/prometheus/tests/`），`promtool check` 只查语法、照不出来；
+  ② **看板的数据源 uid 写错不报错、只显示无数据**，新增看板后要起一个 Grafana 实际加载；
+  ③ **真建 `HarnessAgent` 的测试必须释放，经 `HarnessAgentFactory` 创建的也算**（释放门禁此前只认
+  `HarnessAgent.Builder.fromAgent`，漏掉的用例在 CI 上报「删不掉临时目录」）。
+
+- 2026-12-22 企业微信与渠道图片（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
+  starter 2449/6 skip、app-server 319、customer-channel 97、admin 2322/1 skip、gateway 1，**合计 5188**
+  （排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **企业微信的 AppKey 存成 `CorpID:AgentId`**（`ChannelTypes.WECOM_APP_KEY_PATTERN`），两端共用同一规则，不加列；
+  回调恒为加密模式，收到明文一律 403。验签、解密、防重放与公众号共用 `WeChatCallbackController`；
+  ② **图片先校验会话归属再识别**：识别要花钱，顺序反了等于任何持令牌者都能白用。识别文字直接用
+  `ContentSpotlighter.wrap` 隔离，不走 `AttachmentTextSpotlighter` 的正则（正文含 `---` 会提前截断）；
+  ③ **默认识别引擎只认图中文字**，换成视觉大模型后默认提示词仍只要求提取文字，别当成已能看懂实物照片。
+
+- 2026-12-22 记忆与意图把握程度（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
+  starter 2449/6 skip、app-server 319、customer-channel 82、admin 2315/1 skip、gateway 1，**合计 5166**
+  （排除 `RedisSessionPersistenceTest`，在合入同日前七批的 `integration/gap-fixes` 上实测）。三条经验：
+  ① **框架目录名取 `RuntimeContext.userId`，多租户下它是租户不是用户**：分层记忆因此曾全体用户共用一份。
+  现在每个记忆主体一个独立工作区，存储键用 `MemorySubjectKey#scopeId()`；同步、授权、擦除都收在
+  `HarnessMemorySyncService`，不要再自己拼路径。变异测试发现最初的用例照不出“共用目录”，已补同租户双用户用例；
+  ② **给 `LongTermMemoryStore` / `FactLog` 加方法要同时改 `SemanticLongTermMemoryStore`**：它是装饰器，
+  漏转发带默认实现的方法不会编译报错；
+  ③ **分支各自全绿不等于合在一起能编译**：改了公共构造方法后，别的分支新增的测试会在合并后才报错，git 不提示冲突。
+
+- 2026-12-22 退款 / 转人工卡死会话修复（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块 0 失败 0 错误，
+  starter 2395/6 skip、app-server 306、customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5074**
+  （排除 `RedisSessionPersistenceTest`）。本批次自身加 starter **+7**、app-server **+2**。两条约定：
+  ① **没有确认入口的部署不能把工具设成 ASK**：框架停在 `ASKING` 并把该状态写进会话，此后用户每句话都被当成确认结果而报错，
+  会话永久不可用。`harness.permission.ask-tools` 默认改为空，生产门禁拒绝非空配置（退款由审批单兜底，不靠框架暂停）；
+  ② **存量会话靠 `PendingConfirmationReleaseMiddleware` 自愈**：普通消息进来而会话仍有待确认工具调用时，按拒绝收尾后重跑本轮；
+  携带确认结果的调用（AG-UI 审批）原样放行，任何情况下都不替用户同意。
+- 2026-12-22 售后处理台（客服端用掉 **V31**、下一版本从 **V32** 核对；Admin 用掉 **V115**、下一版本从 **V116** 核对）：
+  全模块 BUILD SUCCESS，starter 2397/6 skip、app-server 310、customer-channel 82、admin 2308/1 skip、gateway 1，
+  **合计 5098**（排除 `RedisSessionPersistenceTest`；全量跑出 5097 之后又补 1 条跨租户审批用例，该条只跑过定向）。四条经验：
+  ① **审批、售后工单、发票三处的状态要在同一事务回写**：审批结论经 `ApprovalDecisionListener#onDecided` 写回 `cw_refund`，
+  回写失败整体回滚、由操作员重试；打款完成后的 `onExecuted` 只记日志，钱已经付出就不能再改执行结果。
+  带审批单的退款只能走审批接口，直接处理返回状态冲突；
+  ② **审批存储必须显式带租户读写**（`MybatisApprovalStore#scoped`）：未启用租户插件的部署里只靠插件隔离，
+  凭审批单号就能读到、决策其他租户的审批。这条由变异测试发现用例缺口后补上；
+  ③ **定时巡检没有请求上下文**：`ApprovalTimeoutScheduler` 先跨租户找出有待办的租户，再逐个还原上下文处理；
+  ④ 待办提醒经 WS 只到本副本的坐席，后台页面靠 30 秒轮询兜底，不要把 WS 当成可靠通知。
+
 - 2026-11-27 工具级耗时逐工具计时（无迁移）：只跑了 starter 模块，BUILD SUCCESS，**starter 2261/135 skip**
   （本机未起 MySQL，跳过数偏高属预期，见下文 MySQL 说明；其它模块未重跑）。本批次自身加 starter **+8**
   （`AgentCallTimingMiddlewareTest` 2 + `ManagedToolkitPerToolTimingTest` 5 + `AgentCallTimingRealAgentIntegrationTest` 1）。两条经验：
@@ -47,6 +108,42 @@
   ② **反编译得出的框架语义要用真实 ReActAgent 测试钉住**：「框架调的是 6 参重载」「`buildMergedRuntimeContext` 会复制 ctx 的 typed 属性」
   两条单测证明不了，靠 `managedToolkit_twoToolsInOneTurn_shouldRecordPerToolSegments`；关掉拆批的变异会让 2 条测试变红。
   `frameworkContract_sixArgCallToolsIsOverridable` 在框架改签名时报警，免得报表静默退回批次级。
+
+- 2026-12-22 知识库发布入口（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对；同日另有批次在其它分支
+  占用这两个号，合并时重新核对）：全模块 BUILD SUCCESS，starter 2390/6 skip、app-server 305、customer-channel 82、
+  admin 2291/1 skip、gateway 1，**合计 5069**（排除 `RedisSessionPersistenceTest`）。四条经验：
+  ① **接口有了不等于功能有了**：发布到客服端的接口早就存在，后台页面却没有入口，运营维护的知识一条都到不了客服；
+  ② **同一知识库会有多个 READY 版本**，被替换的版本要留给历史引用打开原文，但检索只能取最后发布的一版
+  （`KnowledgeServingVersions`），否则新旧两份矛盾的政策会一起送给模型；
+  ③ **共用的基础 Bean 不要绑在某一个使用方的开关上**：`EmbeddingClient` 原来只在语义缓存开启时装配，
+  `rag.provider=managed` 单独开启会起不来，现由 `EmbeddingClientConfig` 按两个使用方判定；
+  ④ **Playwright 的筛选词按完整路径匹配**：工作树目录名带 `knowledge` 时，`playwright test knowledge` 会跑全部用例，
+  要写准确的文件路径。
+- 2026-12-22 自动关单口径与工单超时告警（无迁移）：全模块 BUILD SUCCESS，starter 2393/6 skip、app-server 304、
+  customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5070**（排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **空闲自动关单只针对智能体独自接待的工单**，等人工、人工处理中、挂起的一律不自动关；
+  ② **定时巡检没有登录人，必须先跨租户列出租户、再逐个恢复上下文**，否则开启多租户后整轮查询报错；
+  ③ 工单超时只有 `TicketSlaScheduler` 一处判定并计入 `customerwork.handoff.sla.breach`，
+  原 `HandoffSlaScheduler` 从未被调度过、告警恒为 0，已删除。**给调度器加可选协作者时，要断言它在真实装配里非空**——
+  多副本互斥就是装配时漏传、单测注了 mock 而没发现。
+- 2026-12-22 部署清单与镜像（无迁移）：全模块 BUILD SUCCESS，starter 2388/6 skip、app-server 306、
+  customer-channel 82、admin 2291/1 skip、gateway 1，**合计 5068**（排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **给生产启动检查加一条，就要同步 `deploy/k8s`**：此前清单缺五项必填配置，照着部署两个后端都起不来；
+  `ProductionReadinessValidatorTest` / `AdminProductionReadinessValidatorTest` 现在直接拿清单跑启动检查；
+  ② **环境变量名要把连字符也写成下划线**（`counter-mode` → `COUNTER_MODE`），写成 `COUNTERMODE` 静默不生效；
+  ③ 前端镜像由 `Dockerfile.web` 统一构建，用户端站点只转发用户自己用到的接口——H5 新增后端路径时要同步
+  `docker/web/customer-work-app.conf.template`，漏了本地开发一切正常、部署后才 404。
+- 2026-12-22 常见问题检索支持口语问法（无迁移）：全模块 BUILD SUCCESS，starter 2404/6 skip、app-server 304、
+  customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5081**（排除 `RedisSessionPersistenceTest`）。两条经验：
+  ① **检索测试的查询要用用户真实的说法**：旧实现是「条目原文包含用户整句话」，而用例全拿「退货」「发票」
+  这种单词去查，一直是绿的；② **命中规则宁严勿宽**：凑数的条目既误导回答，又让知识缺口统计不到它。
+  停用词与切词只在 `QueryTerms` 一处，长期记忆与常见问题共用；正式检索与候选评测共用 `KnowledgeRecallPolicy`。
+- 2026-12-22 为已有能力补操作入口（无迁移）：全模块 BUILD SUCCESS，starter 2388/6 skip、app-server 306、
+  customer-channel 82、admin 2295/1 skip、gateway 1，**合计 5072**（排除 `RedisSessionPersistenceTest`）。两条约定：
+  ① 审计原文（`cw_audit_log.event_data`）含工具入参、答复正文与内部报错，给坐席看只能走
+  `TicketExecutionView` 这类裁剪视图，不要直接下发 `SessionDiagnostic`；
+  ② **发生频率很低的计数器要在启动时先以 0 注册**：首次出现才注册的话，`increase()` 看不到从无到 1，
+  告警恰好漏掉唯一的那一次。
 
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，
@@ -947,7 +1044,6 @@ mvn -gs scripts/settings-central-direct.xml -s scripts/settings-central-direct.x
   `ModelConfigAccess`，禁止业务代码直接注入 `AiModelConfigMapper`；异步消费前还必须显式传播
   `TenantContext`，否则运行时访问器会 fail-closed。
 - **水平扩展（B2 起）**：限流、租户配额与主体配额共用 `WindowCounter` SPI、会话串行锁走 `SessionLock` SPI；
-  `ModelCostCircuitBreaker` 当前没有生产调用方，不能算作已接线的成本保护，
   默认进程内，多副本部署切 `customer-work.distributed.{counter-mode,session-lock-mode}=redis`。
   两条约定：① Redis 实现失败一律**降级进程内**而非放行（保护性能力不能因基础设施故障消失）；
   ② 会话锁必须用 `RPermitExpirableSemaphore` 而非 `RLock`——加锁在 Reactor 链、释放在 `doFinally`，

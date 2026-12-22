@@ -1,6 +1,7 @@
 package com.richard.fyoung.customerwork.core.memory;
 
 import com.richard.fyoung.customerwork.core.memory.mapper.LongTermMemoryMapper;
+import com.richard.fyoung.customerwork.data.knowledge.embedding.EmbeddingClient;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -27,7 +28,7 @@ class LongTermMemoryStoreConfigTest {
         props.getMemory().setStoreMode("memory");
 
         LongTermMemoryStore store = new LongTermMemoryStoreConfig()
-            .longTermMemoryStore(props, provider(null));
+            .longTermMemoryStore(props, provider(null), provider(null));
 
         assertInstanceOf(InMemoryLongTermMemoryStore.class, store);
     }
@@ -37,7 +38,7 @@ class LongTermMemoryStoreConfigTest {
         CustomerWorkProperties props = new CustomerWorkProperties();
 
         LongTermMemoryStore store = new LongTermMemoryStoreConfig()
-            .longTermMemoryStore(props, provider(mock(LongTermMemoryMapper.class)));
+            .longTermMemoryStore(props, provider(mock(LongTermMemoryMapper.class)), provider(null));
 
         assertInstanceOf(MybatisLongTermMemoryStore.class, store);
     }
@@ -48,17 +49,34 @@ class LongTermMemoryStoreConfigTest {
         props.getMemory().setStoreMode("jdbc");
 
         LongTermMemoryStore store = new LongTermMemoryStoreConfig()
-            .longTermMemoryStore(props, provider(null));
+            .longTermMemoryStore(props, provider(null), provider(null));
 
         assertInstanceOf(InMemoryLongTermMemoryStore.class, store,
             "jdbc 但 Mapper 缺席时必须降级进程内，不能抛异常拖垮容器启动");
     }
 
+    @Test
+    void semanticRecall_shouldWrapStoreOnlyWhenEnabledAndEmbeddingAvailable() {
+        CustomerWorkProperties props = new CustomerWorkProperties();
+        props.getMemory().setStoreMode("memory");
+        LongTermMemoryStoreConfig config = new LongTermMemoryStoreConfig();
+        EmbeddingClient embedding = mock(EmbeddingClient.class);
+
+        assertInstanceOf(InMemoryLongTermMemoryStore.class,
+            config.longTermMemoryStore(props, provider(null), provider(embedding)), "默认不向量化用户记忆");
+
+        props.getMemory().setSemanticRecallEnabled(true);
+        assertInstanceOf(SemanticLongTermMemoryStore.class,
+            config.longTermMemoryStore(props, provider(null), provider(embedding)));
+        assertInstanceOf(InMemoryLongTermMemoryStore.class,
+            config.longTermMemoryStore(props, provider(null), provider(null)), "缺向量客户端时退回字面召回");
+    }
+
     /** 装配分支只调 getIfAvailable，其余方法不打桩。 */
     @SuppressWarnings("unchecked")
-    private static ObjectProvider<LongTermMemoryMapper> provider(LongTermMemoryMapper mapper) {
-        ObjectProvider<LongTermMemoryMapper> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(mapper);
+    private static <T> ObjectProvider<T> provider(T bean) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(bean);
         return provider;
     }
 }

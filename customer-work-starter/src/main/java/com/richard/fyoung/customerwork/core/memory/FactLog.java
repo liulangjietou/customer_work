@@ -46,4 +46,13 @@ public interface FactLog {
     default void erase(String scopeId) {
         throw new UnsupportedOperationException("fact log erasure is not supported");
     }
+
+    /**
+     * 隐私治理链路删除分区内内容完全一致的事实（同一句话说过几次就删几条）。与 {@link #erase} 同约定：失败必须抛出。
+     *
+     * @return 是否确有内容被删除
+     */
+    default boolean eraseFact(String scopeId, String fact) {
+        throw new UnsupportedOperationException("fact log fact erasure is not supported");
+    }
 }

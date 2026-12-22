@@ -160,6 +160,14 @@ public final class MiddlewareOrders {
     public static final int DYNAMIC_OPTIONS = 60;
 
     /**
+     * 释放停在「等待人工确认」的会话。
+     *
+     * <p>它在框架报错之后重跑一遍内层，因此要尽量靠内：外层的观测、审计与内容闸门只看到恢复后的那一轮，
+     * 不会把同一条用户消息记两次。</p>
+     */
+    public static final int PENDING_CONFIRMATION_RELEASE = 55;
+
+    /**
      * 上下文预算裁剪：<b>必须是最内层</b>。
      *
      * <p>它要在知识注入、长期记忆召回、阶段提示词全部完成之后才算得准；

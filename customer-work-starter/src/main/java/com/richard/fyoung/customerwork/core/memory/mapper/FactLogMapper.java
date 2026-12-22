@@ -21,6 +21,9 @@ public interface FactLogMapper extends BaseMapper<FactLogDO> {
      */
     List<FactLogDO> selectRecent(@Param("scopeId") String scopeId, @Param("limit") int limit);
 
+    /** 隐私治理链路删除分区内内容完全一致（区分大小写）的事实。 */
+    int deleteByFact(@Param("scopeId") String scopeId, @Param("fact") String fact);
+
     /** 跨租户保留策略任务分批清理到期事实。调用方必须显式进入治理作用域。 */
     int deleteExpiredBefore(@Param("cutoffMs") long cutoffMs, @Param("limit") int limit);
 }

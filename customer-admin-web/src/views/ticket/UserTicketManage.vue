@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { usePagedList } from '@/composables/usePagedList'
 import CrudLoadState from '@/components/CrudLoadState.vue'
 import { getTicketWsCredential, pageTickets } from '@/api/user-ticket'
@@ -19,6 +20,7 @@ import {
 } from '@/types/ticket'
 
 const auth = useAuthStore()
+const router = useRouter()
 const replies = useTicketReplies()
 const { loading, loadError, list, total, query, loadList, handleSearch } = usePagedList<
   TicketVO,
@@ -63,6 +65,21 @@ function scheduleRefresh() {
     if (!disposed) void loadList()
   }, 150)
 }
+/** 售后待办提醒：只提示有查看权限的坐席，点击进入处理页。 */
+function notifyAfterSales(data: unknown) {
+  if (!auth.hasPermission('after-sales:view')) return
+  const { orderId, overdue } = (data ?? {}) as { orderId?: string; overdue?: boolean }
+  const notice = ElNotification({
+    title: overdue ? '售后待办已超时' : '有新的售后待办',
+    message: `${orderId ? `订单 ${orderId}，` : ''}点击前往处理`,
+    type: overdue ? 'warning' : 'info',
+    onClick: () => {
+      notice.close()
+      void router.push('/ticket/after-sales')
+    },
+  })
+}
+
 const subscriptions = [
   ws.on('open', () => {
     connected.value = true
@@ -78,6 +95,7 @@ const subscriptions = [
   }),
   ws.on('ticket_new', scheduleRefresh),
   ws.on('ticket_event', scheduleRefresh),
+  ws.on('after_sales_pending', notifyAfterSales),
 ]
 
 async function setupWs() {

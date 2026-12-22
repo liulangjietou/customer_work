@@ -63,6 +63,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -198,7 +199,8 @@ class SubagentForwardedEventsTest {
         AgentGovernanceAssembler assembler = assembler();
         when(agentFactory.contextFor(anyString())).thenAnswer(inv -> assembler.contextFor(inv.getArgument(0)));
         HarnessAgentFactory harnessAgentFactory = mock(HarnessAgentFactory.class);
-        when(harnessAgentFactory.createHarnessAgent(anyString())).thenReturn(parent);
+        when(harnessAgentFactory.createHarnessAgent(anyString(), any())).thenReturn(parent);
+        when(harnessAgentFactory.matchesMemoryConsent(any(), any())).thenReturn(true);
         CustomerWorkProperties serviceProps = new CustomerWorkProperties();
         serviceProps.getHarness().setEnabled(true);
         return new CustomerServiceService(agentFactory, harnessAgentFactory, mock(SessionStateManager.class),

@@ -102,6 +102,13 @@ customer-work:
     webhook-url: ${CW_NOTIFICATION_WEBHOOK_URL:}
     auth-token: ${CW_NOTIFICATION_AUTH_TOKEN:}
     timeout-seconds: ${CW_NOTIFICATION_TIMEOUT_SECONDS:10}
+  human-approval:
+    # 与售后工单同库：审批结论要在同一事务里写回 cw_refund，后台“售后处理”也从这里读
+    store-mode: jdbc
+    # 退款审批超过该时长仍未处理时向坐席提醒一次（默认 4 小时，0 关闭）；只提醒，不自动拒绝
+    timeout-seconds: ${CW_APPROVAL_TIMEOUT_SECONDS:14400}
+    # 新待办与超时提醒的接收方，经 notification 通道推送；留空则只在后台页面提示
+    notify-target: ${CW_APPROVAL_NOTIFY_TARGET:}
   ticket:
     # 智能客服工单：存储模式 memory（进程内）| jdbc（MyBatis-Plus 实现，跨实例共享，与 session.mysql 同库）
     store-mode: jdbc

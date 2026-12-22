@@ -1,0 +1,45 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.toolbar > .el-input {
+  width: 200px;
+}
+
+.toolbar > .el-select {
+  width: 150px;
+}
+
+.primary-text,
+:deep(.primary-column .cell) {
+  color: var(--cw-text);
+  font-weight: 650;
+}
+
+.sub-text {
+  color: var(--cw-text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.payout {
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .toolbar > .el-input,
+  .toolbar > .el-select,
+  .toolbar > .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .after-sales-panel :deep(.el-button) {
+    min-height: 44px;
+  }
+}

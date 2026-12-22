@@ -36,7 +36,7 @@ class WeChatAccessTokenClientTest {
         });
         server.start();
         String baseUrl = "http://localhost:" + server.getAddress().getPort();
-        client = new WeChatAccessTokenClient(WebClients.builder().baseUrl(baseUrl).build());
+        client = new WeChatAccessTokenClient(WeChatPlatform.OFFICIAL_ACCOUNT, WebClients.builder().baseUrl(baseUrl).build());
     }
 
     @AfterEach

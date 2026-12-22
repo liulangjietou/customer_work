@@ -3,6 +3,7 @@ package com.richard.fyoung.customerwork.capability.semanticcache;
 import com.richard.fyoung.customerwork.core.agent.MultiAgentOrchestrator;
 import com.richard.fyoung.customerwork.core.support.TenantResolver;
 import com.richard.fyoung.customerwork.data.knowledge.embedding.EmbeddingClient;
+import com.richard.fyoung.customerwork.data.knowledge.embedding.EmbeddingClientConfig;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.RuntimeConfigCacheInvalidator;
 import io.agentscope.core.model.Model;
@@ -52,7 +53,8 @@ class SemanticCacheConfigTest {
 
     private ApplicationContextRunner runner() {
         return new ApplicationContextRunner()
-            .withUserConfiguration(Collaborators.class, SemanticCacheConfig.class);
+            .withUserConfiguration(Collaborators.class, SemanticCacheConfig.class,
+                EmbeddingClientConfig.class);
     }
 
     @Test
@@ -78,6 +80,21 @@ class SemanticCacheConfigTest {
     void defaultConfig_shouldBeDisabled() {
         // 默认关闭是刻意的：无差别缓存客服回答会造成数据泄露，必须显式开启
         runner().run(context -> assertEquals(0, context.getBeanNamesForType(EmbeddingClient.class).length));
+    }
+
+    /** 受管知识库自己就需要向量客户端，不能要求运维顺带打开语义缓存才能启动。 */
+    @Test
+    void managedKnowledge_shouldProvideEmbeddingClientWithoutSemanticCache() {
+        runner()
+            .withPropertyValues("customer-work.rag.provider=managed")
+            .run(context -> assertEquals(1, context.getBeanNamesForType(EmbeddingClient.class).length));
+    }
+
+    @Test
+    void semanticMemoryRecall_shouldProvideEmbeddingClientWithoutSemanticCache() {
+        runner()
+            .withPropertyValues("customer-work.memory.semantic-recall-enabled=true")
+            .run(context -> assertEquals(1, context.getBeanNamesForType(EmbeddingClient.class).length));
     }
 
     @Test

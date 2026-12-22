@@ -15,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -52,7 +53,14 @@ public class UserPrivacyController {
                                         long updatedAtMs) {
     }
 
-    public record MemoryListResponse(List<String> memories, List<String> facts, int count) {
+    /** @param profile 助手整理出的用户画像（分层记忆全文），未启用时为空串 */
+    public record MemoryListResponse(List<String> memories, List<String> facts, String profile, int count) {
+    }
+
+    public record MemoryForgetRequest(String content) {
+    }
+
+    public record MemoryForgetResponse(boolean deleted) {
     }
 
     public record MemoryExportResponse(String schemaVersion,
@@ -61,6 +69,7 @@ public class UserPrivacyController {
                                        MemoryConsentResponse consent,
                                        List<String> memories,
                                        List<String> facts,
+                                       String profile,
                                        long exportedAtMs) {
     }
 
@@ -94,7 +103,8 @@ public class UserPrivacyController {
             MemorySubjectKey subject = subject(exchange);
             List<String> memories = consentService.list(subject, limit);
             List<String> facts = consentService.listFacts(subject, limit);
-            return new MemoryListResponse(memories, facts, memories.size() + facts.size());
+            return new MemoryListResponse(memories, facts, consentService.viewLayered(subject),
+                memories.size() + facts.size());
         });
     }
 
@@ -109,7 +119,8 @@ public class UserPrivacyController {
             List<String> facts = consentService.listFacts(subject, limit);
             MemoryExportResponse body = new MemoryExportResponse(
                 "memory-export-v1", subject.subjectType().name(), subject.agentId(),
-                response(consent), memories, facts, System.currentTimeMillis());
+                response(consent), memories, facts,
+                consentService.viewLayered(subject), System.currentTimeMillis());
             return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=memory-export.json")
                 .body(body);
@@ -122,6 +133,18 @@ public class UserPrivacyController {
         return Mono.fromRunnable(() -> consentService.withdraw(subject(exchange)))
             .subscribeOn(Schedulers.boundedElastic())
             .then();
+    }
+
+    @Operation(summary = "删除一条记忆",
+        description = "按内容删除，不影响授权与其它记忆；内容放请求体，避免个人信息进入访问日志")
+    @PostMapping("/memory/forget")
+    public Mono<MemoryForgetResponse> forget(ServerWebExchange exchange,
+                                             @RequestBody MemoryForgetRequest request) {
+        if (request == null || request.content() == null || request.content().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "content is required");
+        }
+        return blocking(() -> new MemoryForgetResponse(
+            consentService.forget(subject(exchange), request.content())));
     }
 
     private MemorySubjectKey subject(ServerWebExchange exchange) {

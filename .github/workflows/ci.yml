@@ -52,13 +52,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Reject committed cloud credentials
         run: bash scripts/verify-no-committed-secrets.sh
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -163,7 +163,7 @@ jobs:
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jacoco-report
           path: "**/target/site/jacoco"
@@ -176,10 +176,10 @@ jobs:
         project: [customer-admin-web, customer-work-app]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -207,7 +207,7 @@ jobs:
 
       - name: Upload frontend test diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.project }}-test-results
           path: |
@@ -220,15 +220,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate Compose model and bind mounts
         run: |
           docker compose config --quiet
+          docker compose -f docker/minio/docker-compose.yml config --quiet
           test -f mysql/03-xxl-job/xxl-job-schema.sql
 
-      - name: Build production image
-        run: docker build --tag customer-work-ci .
+      # 仓库里引用的镜像被上游撤下时，这里先红，而不是等有人照着文档启动才发现
+      - name: Verify MinIO image referenced by Compose is still available
+        run: docker manifest inspect docker.io/bitnamilegacy/minio:2025.7.23 > /dev/null
+
+  # 镜像写坏只有构建时才看得出来，四个镜像都构建；用矩阵并行，互不等待
+  image-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: app-server
+            args: -f Dockerfile
+            verify: --entrypoint java
+            command: -version
+          - name: admin-server
+            args: -f Dockerfile.admin
+            verify: --entrypoint java
+            command: -version
+          - name: admin-web
+            args: -f Dockerfile.web --build-arg APP=customer-admin-web
+            verify: -e ADMIN_SERVER_URL=http://127.0.0.1:8082 -e APP_SERVER_URL=http://127.0.0.1:8080
+            command: nginx -t
+          - name: user-web
+            args: -f Dockerfile.web --build-arg APP=customer-work-app
+            verify: -e APP_SERVER_URL=http://127.0.0.1:8080
+            command: nginx -t
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build ${{ matrix.args }} --tag customer-work-ci-${{ matrix.name }} .
 
       - name: Verify runtime image
-        run: docker run --rm --entrypoint java customer-work-ci -version
+        run: docker run --rm ${{ matrix.verify }} customer-work-ci-${{ matrix.name }} ${{ matrix.command }}

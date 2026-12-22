@@ -239,8 +239,14 @@ public class ChatService {
      */
     public Flux<ChatStreamChunk> chatStreamForChannel(String agentCode, String sessionId, String userText,
                                                        String channelCode) {
+        return chatStreamForChannel(agentCode, sessionId, userText, channelCode, null);
+    }
+
+    /** 渠道对话（带图片附件）：附件绑定到本条用户消息，后台查看会话历史时能看到原图。 */
+    public Flux<ChatStreamChunk> chatStreamForChannel(String agentCode, String sessionId, String userText,
+                                                       String channelCode, List<String> attachmentIds) {
         ModelRouteHint routeHint = new ModelRouteHint(null, channelCode, null, null, null, null);
-        return chatStream(agentCode, sessionId, userText, null, null, null, usage -> { }, routeHint);
+        return chatStream(agentCode, sessionId, userText, null, null, attachmentIds, usage -> { }, routeHint);
     }
 
     /** 流式对话（带执行模式，无用量观察者）：保留旧签名，供既有调用点/测试使用。 */

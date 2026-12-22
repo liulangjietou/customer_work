@@ -25,7 +25,7 @@ describe('pagePresentation', () => {
 
   it('全部业务页面明确归入三类内容母版', () => {
     expect(Object.keys(PAGE_TEMPLATE_BY_PATH).sort()).toEqual(Object.keys(PAGE_PRESENTATIONS).sort())
-    expect(Object.values(PAGE_TEMPLATE_BY_PATH).filter((item) => item === 'list')).toHaveLength(21)
+    expect(Object.values(PAGE_TEMPLATE_BY_PATH).filter((item) => item === 'list')).toHaveLength(22)
     expect(Object.values(PAGE_TEMPLATE_BY_PATH).filter((item) => item === 'dashboard')).toHaveLength(11)
     expect(Object.values(PAGE_TEMPLATE_BY_PATH).filter((item) => item === 'console')).toHaveLength(10)
     expect(resolvePageTemplate('/aiconfig/model')).toBe('console')

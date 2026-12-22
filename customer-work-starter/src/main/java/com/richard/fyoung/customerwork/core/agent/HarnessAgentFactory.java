@@ -3,8 +3,10 @@ package com.richard.fyoung.customerwork.core.agent;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.RuntimeWorkDir;
 import com.richard.fyoung.customerwork.core.memory.ContextMemoryFactory;
-import com.richard.fyoung.customerwork.core.memory.HarnessMemoryFiles;
 import com.richard.fyoung.customerwork.core.memory.HarnessMemorySyncService;
+import com.richard.fyoung.customerwork.core.memory.MemoryConsentService;
+import com.richard.fyoung.customerwork.core.memory.MemorySubjectKey;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
@@ -58,6 +60,7 @@ public class HarnessAgentFactory {
     private final Model model;
     private final CustomerWorkProperties properties;
     private final HarnessMemorySyncService memorySyncService;
+    private final MemoryConsentService memoryConsentService;
 
     public HarnessAgentFactory(CustomerServiceAgentFactory agentFactory,
                                ContextMemoryFactory contextMemoryFactory,
@@ -66,7 +69,8 @@ public class HarnessAgentFactory {
                                PermissionContextState permissionContext,
                                Model model,
                                CustomerWorkProperties properties,
-                               HarnessMemorySyncService memorySyncService) {
+                               HarnessMemorySyncService memorySyncService,
+                               MemoryConsentService memoryConsentService) {
         this.agentFactory = agentFactory;
         this.contextMemoryFactory = contextMemoryFactory;
         this.multiAgentOrchestrator = multiAgentOrchestrator;
@@ -75,15 +79,20 @@ public class HarnessAgentFactory {
         this.model = model;
         this.properties = properties;
         this.memorySyncService = memorySyncService;
+        this.memoryConsentService = memoryConsentService;
     }
 
     /**
      * 为指定会话构建一个 HarnessAgent，叠加全部已启用的 2.0 Harness 能力。
      *
-     * @param sessionId 会话标识（可含租户前缀如 tenantA:conv-1）
+     * @param sessionId     会话标识（可含租户前缀如 tenantA:conv-1）
+     * @param memorySubject 分层记忆的归属主体；会话号客户端可控，不能从中推断身份
      */
-    public HarnessAgent createHarnessAgent(String sessionId) {
+    public HarnessAgent createHarnessAgent(String sessionId, MemorySubjectKey memorySubject) {
         HarnessProperties cfg = properties.getHarness();
+        boolean memoryEnabled = memoryAllowed(memorySubject);
+        Path workspace = memoryEnabled
+            ? memorySyncService.prepareWorkspace(memorySubject) : resolveWorkspace(cfg.getWorkspaceDir());
         ReActAgent inner = agentFactory.createAgent(sessionId);
 
         HarnessAgent.Builder builder = HarnessAgent.Builder.fromAgent(inner)
@@ -94,7 +103,7 @@ public class HarnessAgentFactory {
             // generateOptions 触发 NPE。此处显式设置一份保守默认，规避该缺陷；具体模型参数仍以
             // 内层 ReActAgent 的模型配置为准，这里只保证 generateOptions 非空。
             .generateOptions(defaultGenerateOptions())
-            .workspace(resolveWorkspace(cfg.getWorkspaceDir()));
+            .workspace(workspace);
 
         // 上下文压缩（长对话有界）
         CompactionConfig compaction = contextMemoryFactory.createCompaction();
@@ -110,8 +119,7 @@ public class HarnessAgentFactory {
             builder.compaction(compaction);
         }
 
-        // 分层记忆：MEMORY.md 持久画像 + 会话沉淀 + 自动 consolidation（水合见 build 之后）
-        boolean memoryEnabled = cfg.isMemoryEnabled();
+        // 分层记忆：MEMORY.md 持久画像 + 会话沉淀 + 自动 consolidation；与权威存储的同步见 syncMemory
         HarnessMemoryPolicy.apply(builder, memoryEnabled, model);
 
         // 环境级记忆：跨会话共享的环境记忆
@@ -143,7 +151,7 @@ public class HarnessAgentFactory {
         if (cfg.getPlanMode().isEnabled()) {
             builder.enablePlanMode()
                 .allowShellInPlanMode(cfg.getPlanMode().isAllowShell())
-                .planFileDirectory(resolveWorkspace(cfg.getWorkspaceDir()).resolve("plans").toString());
+                .planFileDirectory(workspace.resolve("plans").toString());
             log.info("[Harness] plan mode enabled (allowShell={}, plans dir=workspace/plans)",
                 cfg.getPlanMode().isAllowShell());
         }
@@ -153,7 +161,7 @@ public class HarnessAgentFactory {
 
         // 子智能体：把专家 Agent 注册为 HarnessAgent 的 subagent
         if (cfg.getSubagent().isEnabled()) {
-            for (ReActAgent expert : multiAgentOrchestrator.buildSpecialists()) {
+            for (ReActAgent expert : multiAgentOrchestrator.buildSpecialists(sessionId)) {
                 builder.subagentFactory(expert.getName(), id -> expert);
             }
             log.info("[Harness] subagents registered: order/after-sales/knowledge experts");
@@ -161,34 +169,40 @@ public class HarnessAgentFactory {
 
         HarnessAgent harnessAgent = builder.build();
         HarnessOptInPolicy.pruneBuiltInTools(harnessAgent, cfg.getSubagent().isEnabled(), false);
-        if (memoryEnabled) {
-            // 框架只从 workspace 文件读记忆，故首轮调用前把 MySQL 里的权威副本水合下来——否则换机 / 重启 /
-            // 清理 workspace 之后，历史记忆对框架就等于不存在。文件位置随隔离范围落在调用方的 namespace 下，
-            // 必须用本会话调用时的同一个 RuntimeContext 向实例解析（见 HarnessMemoryFiles）。
-            memorySyncService.hydrate(resolveWorkspace(cfg.getWorkspaceDir()),
-                HarnessMemoryFiles.memoryFile(harnessAgent, agentFactory.contextFor(sessionId)));
-            log.info("[Harness] layered memory enabled (MEMORY.md + consolidation)");
-        }
-        log.info("[Harness] HarnessAgent built for session {}", sessionId);
+        log.info("[Harness] HarnessAgent built for session {}, layeredMemory={}", sessionId, memoryEnabled);
         return harnessAgent;
     }
 
     /**
-     * 对话轮次结束后把分层记忆回写权威存储（MySQL）。
+     * 热缓存里的实例是否仍与主体当前的授权状态一致。
      *
-     * <p>框架只往 workspace 文件里写记忆，没有"记忆已更新"的回调，故回写时机只能由调用方在轮次结束后
-     * 显式触发——{@code streamEvents()} 完成、或 {@code doFinally} 里调一次即可。不调不会报错，
-     * 但本次对话沉淀的记忆就只留在容器本地磁盘上，实例销毁即丢。</p>
-     *
-     * <p>{@code harness.memory-enabled=false} 时无记忆可回写，直接跳过。</p>
+     * <p>是否挂记忆在构建时就定了。用户中途授权或撤回后必须重建，否则撤回后的对话仍会读写记忆。</p>
      */
-    public void persistMemory(HarnessAgent agent, String sessionId) {
-        HarnessProperties cfg = properties.getHarness();
-        if (!cfg.isMemoryEnabled()) {
+    public boolean matchesMemoryConsent(HarnessAgent agent, MemorySubjectKey memorySubject) {
+        if (!properties.getHarness().isMemoryEnabled()) {
+            return true;
+        }
+        boolean builtWithMemory = memorySyncService.workspaceOf(memorySubject)
+            .equals(agent.getWorkspaceManager().getWorkspace());
+        return builtWithMemory == memoryAllowed(memorySubject);
+    }
+
+    /** 与权威存储同步该主体的分层记忆；未启用时无操作，已撤回授权时清掉本机残留。 */
+    public void syncMemory(MemorySubjectKey memorySubject) {
+        if (!properties.getHarness().isMemoryEnabled()) {
             return;
         }
-        memorySyncService.persistIfChanged(resolveWorkspace(cfg.getWorkspaceDir()),
-            HarnessMemoryFiles.memoryFile(agent, agentFactory.contextFor(sessionId)));
+        TenantContext.runWith(memorySubject.tenantId(), () -> {
+            if (memoryAllowed(memorySubject)) {
+                memorySyncService.sync(memorySubject);
+            } else {
+                memorySyncService.discardLocal(memorySubject);
+            }
+        });
+    }
+
+    private boolean memoryAllowed(MemorySubjectKey memorySubject) {
+        return properties.getHarness().isMemoryEnabled() && memoryConsentService.isGranted(memorySubject);
     }
 
     /**

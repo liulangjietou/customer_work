@@ -3,6 +3,7 @@ package com.richard.fyoung.customerwork.core.agent;
 import com.richard.fyoung.customerwork.core.middleware.HumanApprovalMiddleware;
 import com.richard.fyoung.customerwork.core.middleware.AgentLifecycleMiddleware;
 import com.richard.fyoung.customerwork.core.middleware.ObservabilityMiddleware;
+import com.richard.fyoung.customerwork.core.middleware.PendingConfirmationReleaseMiddleware;
 import com.richard.fyoung.customerwork.core.memory.MemorySubjectResolver;
 import com.richard.fyoung.customerwork.core.support.TenantResolver;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
@@ -91,10 +92,13 @@ public class AgentGovernanceAssembler {
         // 生命周期必须最先判定：撤销态不允许进入模型、MCP、Skill 或任何其它工具链。
         builder.middleware(new AgentLifecycleMiddleware(runtimeAccessState));
 
+        // 停在「等待人工确认」的会话：用户没确认就接着说话时按未同意收尾，不让会话永久报错。
+        builder.middleware(new PendingConfirmationReleaseMiddleware());
+
         // 可观测中间件（请求/工具/错误打点）
         builder.middleware(new ObservabilityMiddleware(meterRegistry));
 
-        // Human-in-the-Loop：工具级人工确认（观测层，实际闸门由 Permission ask 规则承担）
+        // Human-in-the-Loop：工具级人工确认（观测层，退款的实际闸门是审批单）
         if (properties.getHumanApproval().isEnabled()) {
             builder.middleware(new HumanApprovalMiddleware(
                 Set.copyOf(properties.getHumanApproval().getGuardedTools())));

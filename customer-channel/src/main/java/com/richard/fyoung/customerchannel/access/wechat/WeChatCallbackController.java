@@ -2,6 +2,7 @@ package com.richard.fyoung.customerchannel.access.wechat;
 
 import com.richard.fyoung.customerchannel.access.ChannelAccessConstants;
 import com.richard.fyoung.customerchannel.access.ChannelAccessProperties;
+import com.richard.fyoung.customerchannel.access.wecom.WeComRobotKey;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +21,7 @@ import java.time.Clock;
 import java.time.Duration;
 
 /**
- * 微信公众号回调唯一安全入口：时间窗、签名/AES、nonce 回放保护和消息幂等均在分发前完成。
+ * 微信公众号与企业微信回调唯一安全入口：时间窗、签名/AES、nonce 回放保护和消息幂等均在分发前完成。
  *
  * <p>明文模式用于兼容旧配置；安全模式校验 {@code msg_signature} 后解密，并核对密文内 AppID。
  * POST 对合法重复投递始终返回 {@code success}，但不会重复触发智能体。</p>
@@ -71,7 +72,7 @@ public class WeChatCallbackController {
                          @RequestParam(required = false) String nonce,
                          @RequestParam(required = false) String echostr,
                          HttpServletResponse response) {
-        WeChatChannelConnector connector = findConnector(appId, response, "verify");
+        AbstractWeChatConnector connector = findConnector(appId, response, "verify");
         if (connector == null) {
             return "";
         }
@@ -85,7 +86,7 @@ public class WeChatCallbackController {
                     echostr, messageSignature)) {
                     return forbidden(response);
                 }
-                echo = WeChatMessageCrypto.decrypt(connector.encodingAesKey(), echostr, appId);
+                echo = WeChatMessageCrypto.decrypt(connector.encodingAesKey(), echostr, connector.receiveId());
             } else {
                 if (!WeChatSignatureVerifier.verify(connector.callbackToken(), timestamp, nonce, signature)) {
                     return forbidden(response);
@@ -103,6 +104,32 @@ public class WeChatCallbackController {
         }
     }
 
+    /** 企业微信的接收地址验证，协议与公众号安全模式相同。 */
+    @GetMapping(value = "/api/channels/wecom/{corpId}/{agentId}/callback", produces = MediaType.TEXT_PLAIN_VALUE)
+    public String verifyWeCom(@PathVariable String corpId,
+                              @PathVariable String agentId,
+                              @RequestParam(name = "msg_signature", required = false) String messageSignature,
+                              @RequestParam(required = false) String timestamp,
+                              @RequestParam(required = false) String nonce,
+                              @RequestParam(required = false) String echostr,
+                              HttpServletResponse response) {
+        return verify(WeComRobotKey.appKeyOf(corpId, agentId), null, messageSignature,
+            timestamp, nonce, echostr, response);
+    }
+
+    /** 企业微信消息推送，校验、防重放与幂等和公众号走同一段逻辑。 */
+    @PostMapping(value = "/api/channels/wecom/{corpId}/{agentId}/callback", produces = MediaType.TEXT_PLAIN_VALUE)
+    public String receiveWeCom(@PathVariable String corpId,
+                               @PathVariable String agentId,
+                               @RequestParam(name = "msg_signature", required = false) String messageSignature,
+                               @RequestParam(required = false) String timestamp,
+                               @RequestParam(required = false) String nonce,
+                               @RequestBody(required = false) String body,
+                               HttpServletResponse response) {
+        return receive(WeComRobotKey.appKeyOf(corpId, agentId), null, messageSignature,
+            timestamp, nonce, body, response);
+    }
+
     /** 消息推送：合法重复请求返回 success；首次消息才进入智能体管道。 */
     @PostMapping(value = "/api/channels/wechat/{appId}/callback", produces = MediaType.TEXT_PLAIN_VALUE)
     public String receive(@PathVariable String appId,
@@ -112,7 +139,7 @@ public class WeChatCallbackController {
                           @RequestParam(required = false) String nonce,
                           @RequestBody(required = false) String body,
                           HttpServletResponse response) {
-        WeChatChannelConnector connector = findConnector(appId, response, "receive");
+        AbstractWeChatConnector connector = findConnector(appId, response, "receive");
         if (connector == null) {
             return "";
         }
@@ -128,7 +155,7 @@ public class WeChatCallbackController {
                     encrypted, messageSignature)) {
                     return forbidden(response);
                 }
-                messageXml = WeChatMessageCrypto.decrypt(connector.encodingAesKey(), encrypted, appId);
+                messageXml = WeChatMessageCrypto.decrypt(connector.encodingAesKey(), encrypted, connector.receiveId());
             } else {
                 if (!WeChatSignatureVerifier.verify(connector.callbackToken(), timestamp, nonce, signature)) {
                     return forbidden(response);
@@ -174,8 +201,8 @@ public class WeChatCallbackController {
         }
     }
 
-    private WeChatChannelConnector findConnector(String appId, HttpServletResponse response, String action) {
-        WeChatChannelConnector connector = registry.find(appId);
+    private AbstractWeChatConnector findConnector(String appId, HttpServletResponse response, String action) {
+        AbstractWeChatConnector connector = registry.find(appId);
         if (connector == null) {
             log.error("wechat callback unknown appId, code={}, action={}, appId={}",
                 ChannelAccessConstants.CODE_WECHAT_UNKNOWN_APPID, action, appId);
@@ -184,7 +211,7 @@ public class WeChatCallbackController {
         return connector;
     }
 
-    private boolean isSafeMode(WeChatChannelConnector connector) {
+    private boolean isSafeMode(AbstractWeChatConnector connector) {
         return ChannelAccessConstants.WECHAT_CALLBACK_MODE_SAFE.equalsIgnoreCase(connector.callbackMode());
     }
 

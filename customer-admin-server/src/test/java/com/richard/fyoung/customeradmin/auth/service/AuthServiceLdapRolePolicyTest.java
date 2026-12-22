@@ -1,5 +1,9 @@
 package com.richard.fyoung.customeradmin.auth.service;
 
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.BeforeAll;
 import com.richard.fyoung.customeradmin.auth.guard.LoginAttemptGuard;
 import com.richard.fyoung.customeradmin.auth.guard.LoginCaptchaService;
 import com.richard.fyoung.customeradmin.auth.config.AdminLdapProperties;
@@ -32,6 +36,14 @@ import static org.mockito.Mockito.when;
 
 /** LDAP 首登默认角色不能成为控制面提权入口。 */
 class AuthServiceLdapRolePolicyTest {
+
+    /** 条件构造器的 in(...) 会立即解析列名，不启动容器时需自行加载实体元数据。 */
+    @BeforeAll
+    static void initTableInfo() {
+        Configuration configuration = new Configuration();
+        List.of(SysRole.class, SysUserRole.class)
+            .forEach(entity -> TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), entity));
+    }
 
     @Test
     void properties_shouldNotGrantAnyRoleByDefault() {

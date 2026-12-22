@@ -1,5 +1,9 @@
 package com.richard.fyoung.customeradmin.system.role.service;
 
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.BeforeAll;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customeradmin.datascope.DataScope;
@@ -37,6 +41,14 @@ import static org.mockito.Mockito.when;
  * @author owlzhangfq@gmail.com
  */
 class RoleServiceDataScopeTest {
+
+    /** 条件构造器的 in(...) 会立即解析列名，不启动容器时需自行加载实体元数据。 */
+    @BeforeAll
+    static void initTableInfo() {
+        Configuration configuration = new Configuration();
+        List.of(SysRole.class, SysRolePermission.class, SysUserRole.class, SysPermission.class)
+            .forEach(entity -> TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), entity));
+    }
 
     private SysRoleMapper roleMapper;
     private SysPermissionMapper permissionMapper;

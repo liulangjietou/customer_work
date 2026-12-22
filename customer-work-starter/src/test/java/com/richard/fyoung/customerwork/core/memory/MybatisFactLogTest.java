@@ -65,6 +65,25 @@ class MybatisFactLogTest {
     }
 
     @Test
+    void eraseFact_shouldRemoveEveryExactOccurrenceInScope() {
+        FactLog factLog = new MybatisFactLog(mapper, true, 10000);
+        String otherScope = "scope-" + UUID.randomUUID();
+        factLog.append(scopeId, "型号 abc");
+        factLog.append(scopeId, "型号 ABC");
+        factLog.append(scopeId, "型号 abc");
+        factLog.append(otherScope, "型号 abc");
+        try {
+            assertTrue(factLog.eraseFact(scopeId, "型号 abc"));
+
+            assertEquals(List.of("型号 ABC"), factLog.read(scopeId), "只有大小写不同的另一条必须保留");
+            assertEquals(1, factLog.read(otherScope).size());
+        } finally {
+            factLog.erase(scopeId);
+            factLog.erase(otherScope);
+        }
+    }
+
+    @Test
     void read_shouldIsolateAcrossScopes() {
         FactLog factLog = new MybatisFactLog(mapper, true, 10000);
         factLog.append(scopeId, "用户偏好顺丰快递");

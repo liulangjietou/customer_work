@@ -1,5 +1,10 @@
 package com.richard.fyoung.customeradmin.config;
 
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.BeforeAll;
+import com.richard.fyoung.customeradmin.system.user.entity.SysUserRole;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.richard.fyoung.customeradmin.system.permission.entity.SysPermission;
 import com.richard.fyoung.customeradmin.system.permission.mapper.SysPermissionMapper;
@@ -28,6 +33,14 @@ import static org.mockito.Mockito.when;
 
 /** {@link AdminStpInterfaceImpl} 的超管全权限控制面门禁测试。 */
 class AdminStpInterfaceImplTest {
+
+    /** 条件构造器的 in(...) 会立即解析列名，不启动容器时需自行加载实体元数据。 */
+    @BeforeAll
+    static void initTableInfo() {
+        Configuration configuration = new Configuration();
+        List.of(SysRole.class, SysRolePermission.class, SysUserRole.class, SysPermission.class)
+            .forEach(entity -> TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), entity));
+    }
 
     private UserRoleResolver userRoleResolver;
     private SysRolePermissionMapper rolePermissionMapper;

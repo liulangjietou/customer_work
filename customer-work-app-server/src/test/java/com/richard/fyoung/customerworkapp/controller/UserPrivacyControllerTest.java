@@ -21,6 +21,8 @@ import java.util.List;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 
 /** 用户长期记忆隐私端点切片测试：主体取自 JWT，覆盖同意、查看、删除与未认证路径。 */
 @WebFluxTest(UserPrivacyController.class)
@@ -90,6 +92,7 @@ class UserPrivacyControllerTest {
     void memoriesAndClear_shouldOnlyUseVerifiedJwtSubject() {
         when(consentService.list(subject, 25)).thenReturn(List.of("偏好顺丰", "地址杭州"));
         when(consentService.listFacts(subject, 25)).thenReturn(List.of("明确要求人工客服"));
+        when(consentService.viewLayered(subject)).thenReturn("- 住在杭州");
 
         webTestClient.get().uri("/api/customer/user/privacy/memory?limit=25")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -98,7 +101,8 @@ class UserPrivacyControllerTest {
             .expectBody()
             .jsonPath("$.count").isEqualTo(3)
             .jsonPath("$.memories[0]").isEqualTo("偏好顺丰")
-            .jsonPath("$.facts[0]").isEqualTo("明确要求人工客服");
+            .jsonPath("$.facts[0]").isEqualTo("明确要求人工客服")
+            .jsonPath("$.profile").isEqualTo("- 住在杭州");
 
         webTestClient.delete().uri("/api/customer/user/privacy/memory")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -115,6 +119,7 @@ class UserPrivacyControllerTest {
             MemoryConsentStatus.GRANTED, "privacy-v1", 10L, null, 10L));
         when(consentService.list(subject, 200)).thenReturn(List.of("偏好顺丰"));
         when(consentService.listFacts(subject, 200)).thenReturn(List.of("明确要求人工客服"));
+        when(consentService.viewLayered(subject)).thenReturn("- 住在杭州");
 
         webTestClient.get().uri("/api/customer/user/privacy/memory/export")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -130,7 +135,33 @@ class UserPrivacyControllerTest {
             .jsonPath("$.consent.granted").isEqualTo(true)
             .jsonPath("$.memories[0]").isEqualTo("偏好顺丰")
             .jsonPath("$.facts[0]").isEqualTo("明确要求人工客服")
+            .jsonPath("$.profile").isEqualTo("- 住在杭州")
             .jsonPath("$.subjectId").doesNotExist();
+    }
+
+    @Test
+    void forget_shouldDeleteOnlyRequestedContentOfVerifiedSubject() {
+        when(consentService.forget(subject, "偏好顺丰")).thenReturn(true);
+
+        webTestClient.post().uri("/api/customer/user/privacy/memory/forget")
+            .header(HttpHeaders.AUTHORIZATION, bearer())
+            .bodyValue(new UserPrivacyController.MemoryForgetRequest("偏好顺丰"))
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().jsonPath("$.deleted").isEqualTo(true);
+
+        verify(consentService, never()).withdraw(any());
+    }
+
+    @Test
+    void forget_withoutContent_shouldReturn400() {
+        webTestClient.post().uri("/api/customer/user/privacy/memory/forget")
+            .header(HttpHeaders.AUTHORIZATION, bearer())
+            .bodyValue(new UserPrivacyController.MemoryForgetRequest(" "))
+            .exchange()
+            .expectStatus().isBadRequest();
+
+        verify(consentService, never()).forget(any(), any());
     }
 
     @Test

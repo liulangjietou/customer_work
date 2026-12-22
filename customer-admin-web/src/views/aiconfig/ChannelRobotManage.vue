@@ -20,18 +20,18 @@ import type {
   ChannelType,
 } from '@/types/api'
 
-// 渠道类型元数据（列表 tag 展示 + 表单下拉）：当前仅钉钉可接入，企业微信/微信占位待支持。
+// 渠道类型元数据：列表标签、表单下拉，以及各渠道对同一字段的不同叫法。
 interface ChannelTypeMeta {
   value: ChannelType
   label: string
   tagType: 'success' | 'info' | 'warning'
-  /** 是否可在新建/编辑时选择；false 表示尚未支持，下拉项 disabled。 */
-  selectable: boolean
+  appKeyLabel: string
+  appKeyPlaceholder: string
 }
 const channelTypes: ChannelTypeMeta[] = [
-  { value: 'dingtalk', label: '钉钉', tagType: 'success', selectable: true },
-  { value: 'wechat', label: '微信', tagType: 'warning', selectable: true },
-  { value: 'wecom', label: '企业微信', tagType: 'info', selectable: false },
+  { value: 'dingtalk', label: '钉钉', tagType: 'success', appKeyLabel: 'AppKey', appKeyPlaceholder: '钉钉应用 AppKey / ClientId' },
+  { value: 'wechat', label: '微信', tagType: 'warning', appKeyLabel: 'AppID', appKeyPlaceholder: '公众号 AppID' },
+  { value: 'wecom', label: '企业微信', tagType: 'info', appKeyLabel: '应用标识', appKeyPlaceholder: 'CorpID:AgentId，如 ww1234567890abcdef:1000002' },
 ]
 function channelMetaOf(type: ChannelType): ChannelTypeMeta {
   return channelTypes.find((c) => c.value === type) ?? channelTypes[0]
@@ -39,6 +39,12 @@ function channelMetaOf(type: ChannelType): ChannelTypeMeta {
 
 // 启用中的智能体下拉：value 取 agentCode（后端绑定关系存的是 agentCode，非 id）。
 const auth = useAuthStore()
+/** 企业微信应用标识：企业 ID 与应用 AgentId，与后端校验规则一致。 */
+const WECOM_APP_KEY = /^[A-Za-z0-9_-]{1,64}:\d{1,9}$/
+/** 由平台回调推送消息的渠道，都要校验回调 Token；企业微信只有加密一种回调形式。 */
+const usesCallback = (type: ChannelType) => type !== 'dingtalk'
+const usesEncryptedCallback = (value: ChannelRobotSaveRequest) =>
+  value.channelType === 'wecom' || (value.channelType === 'wechat' && value.callbackMode === 'safe')
 const agentQuery = useQueryState(async () => (await pageAgents({ pageNum: 1, pageSize: 100 })).list,
   () => [] as AgentVO[])
 const { data: agentOptions, loading: agentLoading, error: agentError } = agentQuery
@@ -96,9 +102,8 @@ const {
       ElMessage.warning('新建渠道机器人必须填写 AppSecret')
       return false
     }
-    if (value.channelType === 'wechat' && value.callbackMode === 'safe'
-      && (mode === 'create' || !editingHasEncodingAesKey.value) && !value.encodingAesKey?.trim()) {
-      ElMessage.warning('微信安全模式必须填写 EncodingAESKey')
+    if (usesEncryptedCallback(value) && (mode === 'create' || !editingHasEncodingAesKey.value) && !value.encodingAesKey?.trim()) {
+      ElMessage.warning('加密回调必须填写 EncodingAESKey')
       return false
     }
     return true
@@ -108,15 +113,23 @@ const {
 
 /** 渠道特有的空值与回调契约在 API 调用边界处理，不改写用户当前输入。 */
 function toPayload(value: ChannelRobotSaveRequest): ChannelRobotSaveRequest {
-  const wechat = value.channelType === 'wechat'
-  return { ...value, robotCode: wechat ? value.robotCode?.trim() ?? '' : value.robotCode?.trim() || value.appKey.trim(),
-    callbackMode: wechat ? value.callbackMode : 'plaintext',
-    encodingAesKey: wechat && value.callbackMode === 'safe' ? value.encodingAesKey?.trim() : null }
+  const callback = usesCallback(value.channelType)
+  const appKey = value.appKey.trim()
+  return { ...value, appKey, robotCode: value.robotCode?.trim() || (callback ? '' : appKey),
+    callbackMode: value.channelType === 'wecom' ? 'safe' : callback ? value.callbackMode : 'plaintext',
+    encodingAesKey: usesEncryptedCallback(value) ? value.encodingAesKey?.trim() : null }
 }
 
-// 当前表单选中的是否为微信：微信下 RobotCode 语义为「回调 Token」，必填且不自动回填 AppKey。
 const isWechat = computed(() => form.channelType === 'wechat')
-const isWechatSafe = computed(() => isWechat.value && form.callbackMode === 'safe')
+// 回调类渠道的 RobotCode 字段存的是「回调 Token」，必填且不自动回填 AppKey。
+const isCallbackChannel = computed(() => usesCallback(form.channelType))
+const needsEncodingAesKey = computed(() => usesEncryptedCallback(form))
+const formChannel = computed(() => channelMetaOf(form.channelType))
+const appKeyRules = computed(() => [
+  { required: true, message: `请输入${formChannel.value.appKeyLabel}` },
+  ...(form.channelType === 'wecom'
+    ? [{ pattern: WECOM_APP_KEY, message: '格式应为 CorpID:AgentId，AgentId 为数字' }] : []),
+])
 
 function openCreate() {
   editingHasSecret.value = false
@@ -168,6 +181,18 @@ onMounted(() => {
       </template>
     </el-alert>
 
+    <el-alert type="info" :closable="false" show-icon title="企业微信接入指引">
+      <template #default>
+        <div>1. 在企业微信管理后台创建自建应用，记下企业 ID（CorpID）、应用 AgentId 与 Secret。</div>
+        <div>
+          2. 在应用的「接收消息」里填写 URL：
+          <code>https://&lt;公网域名&gt;/api/channels/wecom/&lt;CorpID&gt;/&lt;AgentId&gt;/callback</code>，并生成 Token 与 EncodingAESKey。
+        </div>
+        <div>3. 先在本页保存并启用机器人，约 30 秒后再到企业微信点「保存」，否则地址验证会失败。</div>
+        <div>4. 把 customer-channel 的出口 IP 加入应用的「企业可信 IP」，否则消息能收到但发不出去。</div>
+      </template>
+    </el-alert>
+
     <el-card>
       <div class="toolbar">
         <el-select v-model="query.channelType" placeholder="全部渠道" clearable style="width: 140px" @change="handleSearch">
@@ -197,7 +222,7 @@ onMounted(() => {
         <el-table-column prop="robotCode" label="RobotCode" min-width="160" show-overflow-tooltip />
         <el-table-column label="回调模式" width="100" align="center">
           <template #default="{ row }: { row: ChannelRobotVO }">
-            <el-tag v-if="row.channelType === 'wechat'" :type="row.callbackMode === 'safe' ? 'success' : 'warning'" effect="plain">
+            <el-tag v-if="usesCallback(row.channelType)" :type="row.callbackMode === 'safe' ? 'success' : 'warning'" effect="plain">
               {{ row.callbackMode === 'safe' ? '安全' : '明文' }}
             </el-tag>
             <span v-else>—</span>
@@ -242,7 +267,7 @@ onMounted(() => {
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
-      <el-form ref="formRef" :disabled="submitting" :model="form" label-width="100px">
+      <el-form ref="formRef" :disabled="submitting" :model="form" label-width="124px">
         <el-form-item label="渠道类型" prop="channelType" :rules="[{ required: true, message: '请选择渠道类型' }]">
           <el-select v-model="form.channelType" style="width: 100%">
             <el-option
@@ -250,22 +275,18 @@ onMounted(() => {
               :key="c.value"
               :label="c.label"
               :value="c.value"
-              :disabled="!c.selectable"
-            >
-              <span>{{ c.label }}</span>
-              <span v-if="!c.selectable" style="float: right; color: var(--el-text-color-placeholder); font-size: 12px">即将支持</span>
-            </el-option>
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="机器人名称" prop="robotName" :rules="[{ required: true, message: '请输入机器人名称' }]">
           <el-input v-model="form.robotName" placeholder="用于识别，如「客服钉钉机器人」" />
         </el-form-item>
         <el-form-item
-          :label="isWechat ? 'AppID' : 'AppKey'"
+          :label="formChannel.appKeyLabel"
           prop="appKey"
-          :rules="[{ required: true, message: isWechat ? '请输入 AppID' : '请输入 AppKey' }]"
+          :rules="appKeyRules"
         >
-          <el-input v-model="form.appKey" :placeholder="isWechat ? '公众号 AppID' : '钉钉应用 AppKey / ClientId'" />
+          <el-input v-model="form.appKey" :placeholder="formChannel.appKeyPlaceholder" />
         </el-form-item>
         <el-form-item label="AppSecret">
           <el-input
@@ -280,18 +301,18 @@ onMounted(() => {
           </div>
         </el-form-item>
         <el-form-item
-          :label="isWechat ? '回调 Token' : 'RobotCode'"
+          :label="isCallbackChannel ? '回调 Token' : 'RobotCode'"
           prop="robotCode"
-          :rules="isWechat ? [{ required: true, message: '请输入回调 Token' }] : []"
+          :rules="isCallbackChannel ? [{ required: true, message: '请输入回调 Token' }] : []"
         >
           <el-input
             v-model="form.robotCode!"
-            :placeholder="isWechat ? '与公众平台「接口配置信息」里的 Token 完全一致' : '留空则与 AppKey 一致'"
+            :placeholder="isCallbackChannel ? '与平台回调配置里的 Token 完全一致' : '留空则与 AppKey 一致'"
           />
           <div class="form-tip">
             {{
-              isWechat
-                ? '微信语义下即公众平台「接口配置信息」里的 Token，必填且需与其完全一致（参与回调签名校验）。'
+              isCallbackChannel
+                ? '即公众平台「接口配置信息」或企业微信「接收消息」里的 Token，参与回调签名校验。'
                 : '钉钉 Stream 模式下 RobotCode 通常与 AppKey 相同，留空提交时自动填为 AppKey。'
             }}
           </div>
@@ -303,13 +324,13 @@ onMounted(() => {
           </el-radio-group>
           <div class="form-tip">生产建议安全模式：消息签名校验后使用 AES 解密，并核对密文中的 AppID。</div>
         </el-form-item>
-        <el-form-item v-if="isWechatSafe" label="EncodingAESKey">
+        <el-form-item v-if="needsEncodingAesKey" label="EncodingAESKey">
           <el-input
             v-model="form.encodingAesKey!"
             type="password"
             show-password
             maxlength="43"
-            :placeholder="dialogMode === 'edit' ? '留空表示不修改' : '公众平台生成的 43 位 EncodingAESKey'"
+            :placeholder="dialogMode === 'edit' ? '留空表示不修改' : '平台生成的 43 位 EncodingAESKey'"
           />
           <div v-if="dialogMode === 'edit' && editingHasEncodingAesKey" class="form-tip">
             <el-tag type="success" size="small">已配置</el-tag>

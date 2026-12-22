@@ -1,5 +1,12 @@
 package com.richard.fyoung.customerwork.data.ticket;
 
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
+import com.richard.fyoung.customerwork.safety.tenant.TenantInterceptors;
+import org.mockito.Mockito;
+import org.mybatis.spring.SqlSessionTemplate;
+import java.util.Map;
 import com.richard.fyoung.customerwork.core.common.PageResult;
 import com.richard.fyoung.customerwork.core.support.MybatisTestSupport;
 import com.richard.fyoung.customerwork.data.ticket.mapper.TicketEventMapper;
@@ -83,6 +90,41 @@ class MybatisTicketStoreTest {
         assertEquals(TicketStatus.PROCESSING, claimed.getStatus());
         assertEquals("agent-1", claimed.getAssignee());
         assertTrue(claimed.getClaimedAtMs() > 0);
+    }
+
+    /** 真实租户拦截器下跑一轮定时巡检：没有上下文的线程也要能处理每个租户的工单，且各自落在自己租户里。 */
+    @Test
+    void scheduledRound_shouldHandleEveryTenantUnderTenantInterceptor() {
+        SqlSessionTemplate template = MybatisTestSupport.template(dataSource);
+        template.getConfiguration().getInterceptors().stream()
+            .filter(MybatisPlusInterceptor.class::isInstance).map(MybatisPlusInterceptor.class::cast)
+            .forEach(plugin -> plugin.setInterceptors(
+                List.of(TenantInterceptors.build("tenant_id", List.of()))));
+        MybatisTicketStore tenantStore = new MybatisTicketStore(
+            template.getMapper(TicketMapper.class), template.getMapper(TicketEventMapper.class));
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        Map<String, String> ticketByTenant = Map.of("sla-a-" + suffix, "TK-a-" + suffix, "sla-b-" + suffix, "TK-b-" + suffix);
+        long past = System.currentTimeMillis() - 5000;
+        ticketByTenant.forEach((tenant, id) -> TenantContext.runWith(tenant, () -> tenantStore.save(
+            Ticket.reconstruct(id, "s-" + id, "u-" + id, "t", TicketCategory.OTHER, TicketPriority.NORMAL,
+                TicketStatus.AI_SERVING, null, null, null, 0, past, past, 0, 0, 0, 0, past))));
+        // 同库可能有别的用例留下的工单，只对本用例的租户放行，避免改动它们
+        TicketStore scoped = Mockito.spy(tenantStore);
+        Mockito.doAnswer(call -> {
+            List<String> stored = tenantStore.activeTenants();
+            assertTrue(stored.containsAll(ticketByTenant.keySet()));
+            return List.copyOf(ticketByTenant.keySet());
+        }).when(scoped).activeTenants();
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        properties.getTicket().setIdleCloseSeconds(1);
+
+        new TicketSlaScheduler(properties, new TicketService(scoped, TicketTestSupport.providerOf())).checkSla();
+
+        ticketByTenant.forEach((tenant, id) -> TenantContext.runWith(tenant, () -> {
+            assertEquals(TicketStatus.CLOSED, tenantStore.find(id).orElseThrow().getStatus());
+            assertEquals(1, tenantStore.findEvents(id).size());
+            assertFalse(tenantStore.activeTenants().contains(tenant), "没有未关闭工单的租户不必再巡检");
+        }));
     }
 
     @Test

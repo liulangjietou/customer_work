@@ -7,6 +7,7 @@ import com.richard.fyoung.customerwork.data.ticket.entity.TicketDO;
 import com.richard.fyoung.customerwork.data.ticket.entity.TicketEventDO;
 import com.richard.fyoung.customerwork.data.ticket.mapper.TicketEventMapper;
 import com.richard.fyoung.customerwork.data.ticket.mapper.TicketMapper;
+import com.richard.fyoung.customerwork.safety.tenant.CrossTenantOperations;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -147,6 +148,12 @@ public class MybatisTicketStore implements TicketStore {
                 "TICKET-STORE-FINDBYSTATUS-FAIL", status, e);
             throw new IllegalStateException("failed to find tickets by status: " + status, e);
         }
+    }
+
+    /** 这里只读出租户编码；工单仍由巡检逐租户恢复上下文后处理。 */
+    @Override
+    public List<String> activeTenants() {
+        return CrossTenantOperations.execute(ticketMapper::selectActiveTenants);
     }
 
     @Override

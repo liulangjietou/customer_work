@@ -59,6 +59,7 @@ export const STATIC_ROUTE_CASES: readonly StaticRouteCase[] = [
   { path: '/aiconfig/channel-robot', menuTitle: '渠道机器人', readySelector: '.layout-main > .page' },
   { path: '/ticket/user-ticket', menuTitle: '客服工单', readySelector: '.layout-main > .page' },
   { path: '/ticket/user-order', menuTitle: '用户订单', readySelector: '.layout-main > .page' },
+  { path: '/ticket/after-sales', menuTitle: '售后处理', readySelector: '.layout-main > .page' },
   { path: '/project', menuTitle: '项目管理', readySelector: '.layout-main > .page' },
   { path: '/sql/datasource', menuTitle: '数据源', readySelector: '.layout-main > .page' },
   { path: '/sql/define', menuTitle: 'SQL 定义', readySelector: '.layout-main > .page' },
@@ -196,7 +197,7 @@ export function buildAdminMenuTree(): AdminMenuNode[] {
       '/ops/dead-letter',
       '/ops/business-outcome',
     ), 'DataAnalysis'),
-    branch('客服工单', 'ticket', 8, routes('/ticket/user-ticket', '/ticket/user-order'), 'Service'),
+    branch('客服工单', 'ticket', 8, routes('/ticket/user-ticket', '/ticket/user-order', '/ticket/after-sales'), 'Service'),
     branch('内容风控', 'contentguard', 9, routes(
       '/contentguard/sensitive-word',
       '/contentguard/rate-limit',

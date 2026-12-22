@@ -29,7 +29,7 @@ public class TicketProperties {
     private long autoConfirmSeconds = 86400;
     /** RESOLVED 超过该秒数即自动关闭归档（默认 3 天）。 */
     private long autoCloseSeconds = 259200;
-    /** 进行中工单用户空闲超过该秒数即强制关闭（默认 5 分钟，0=禁用）。 */
+    /** AI 自助会话用户空闲超过该秒数即结束（默认 5 分钟，0=禁用）；转人工后的工单不受影响。 */
     private long idleCloseSeconds = 300;
     /** SLA 巡检总开关（关闭则告警与自动流转全部停用）。 */
     private boolean slaEnabled = true;

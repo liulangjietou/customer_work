@@ -191,6 +191,11 @@ export const PAGE_PRESENTATIONS: Readonly<Record<string, PagePresentation>> = {
     title: '用户订单',
     description: '按用户、订单状态与服务节点定位履约问题。',
   },
+  '/ticket/after-sales': {
+    eyebrow: 'SERVICE OPERATIONS',
+    title: '售后处理',
+    description: '审批退款，处理退货、换货与发票申请。',
+  },
   '/contentguard/sensitive-word': {
     eyebrow: 'CONTENT GOVERNANCE',
     title: '敏感词库',
@@ -246,6 +251,7 @@ export const PAGE_TEMPLATE_BY_PATH: Readonly<Record<string, PageTemplate>> = {
   '/contentguard/rate-limit': 'list',
   '/ticket/user-ticket': 'list',
   '/ticket/user-order': 'list',
+  '/ticket/after-sales': 'list',
   '/project': 'list',
   '/sql/datasource': 'list',
   '/workbench/site': 'list',

@@ -30,6 +30,8 @@ public record WsFrame(String type, Object data) {
     public static final String TYPE_TICKET_EVENT = "ticket_event";
     /** 新工单进入排队（广播给坐席抢单）。 */
     public static final String TYPE_TICKET_NEW = "ticket_new";
+    /** 新的售后待办或待办超时（广播给坐席）。 */
+    public static final String TYPE_AFTER_SALES_PENDING = "after_sales_pending";
     /** 系统提示（如"正在转接人工"）。 */
     public static final String TYPE_SYSTEM = "system";
     /** 错误帧。 */
@@ -167,6 +169,11 @@ public record WsFrame(String type, Object data) {
     /** 新工单广播帧。 */
     public static WsFrame ticketNew(Object data) {
         return new WsFrame(TYPE_TICKET_NEW, data);
+    }
+
+    /** 售后待办广播帧。 */
+    public static WsFrame afterSalesPending(Object data) {
+        return new WsFrame(TYPE_AFTER_SALES_PENDING, data);
     }
 
     /** 系统提示帧（无会话上下文的旧格式）：{@code {content, ts}}。有会话上下文时优先用三参重载。 */

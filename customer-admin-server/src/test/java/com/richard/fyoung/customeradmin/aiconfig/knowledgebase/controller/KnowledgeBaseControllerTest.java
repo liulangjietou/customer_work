@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.controller;
 
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionResult;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.projection.KnowledgeProjectionService;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBaseOptionVO;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBaseSaveRequest;
@@ -50,13 +51,13 @@ class KnowledgeBaseControllerTest {
      * 用户那边一问三不知。</p>
      */
     @Test
-    void project_shouldReturnWrittenChunkCount() {
-        when(projectionService.project(7L, 70L)).thenReturn(42);
+    void project_shouldReturnWrittenAndReadableChunkCounts() {
+        when(projectionService.project(7L, 70L)).thenReturn(new KnowledgeProjectionResult(42, 40, 1));
 
-        Result<Integer> result = controller.project(7L, 70L);
+        Result<KnowledgeProjectionResult> result = controller.project(7L, 70L);
 
         assertEquals(ResultCode.SUCCESS.getCode(), result.getCode());
-        assertEquals(42, result.getData());
+        assertEquals(new KnowledgeProjectionResult(42, 40, 1), result.getData());
     }
 
     @Test

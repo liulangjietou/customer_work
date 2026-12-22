@@ -16,7 +16,7 @@ import com.richard.fyoung.customeradmin.improvement.jdbc.ImprovementSourceFact;
 import com.richard.fyoung.customeradmin.improvement.mapper.ImprovementSignalMapper;
 import com.richard.fyoung.customeradmin.improvement.dto.ImprovementTriageRequest;
 import java.util.List;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.agent.mapper.AiAgentMapper;
 import com.richard.fyoung.customeradmin.aiconfig.channel.publish.CustomerWorkConfigPublisher;

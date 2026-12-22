@@ -15,7 +15,7 @@ import java.util.Optional;
 /**
  * MyBatis-Plus Harness 分层记忆存储（默认实现：{@code customer-work.harness.memory-store-mode=jdbc} 时装配）。
  *
- * <p>把 {@code MEMORY.md} 全文写入 {@code cw_harness_memory} 表，一个 workspace 恒定一行（upsert 覆盖）。
+ * <p>把整组记忆文件（相对路径 → 内容的 JSON）写入 {@code cw_harness_memory} 表，一个记忆主体恒定一行（upsert 覆盖）。
  * 换机 / 重启 / 清理 workspace 后仍能由 {@link HarnessMemorySyncService} 水合回来。</p>
  *
  * <p>本类<b>不做异常兜底</b>：同步链路的唯一兜底点在 {@link HarnessMemorySyncService}，
@@ -54,7 +54,7 @@ public class MybatisHarnessMemoryStore implements HarnessMemoryStore {
         mapper.delete(byScope(scopeId));
     }
 
-    /** 按 scope_hash 定位（而非 scope_id）：与唯一索引一致，长路径也走得到索引。 */
+    /** 按 scope_hash 定位（而非 scope_id）：与唯一索引一致，长标识也走得到索引。 */
     private LambdaQueryWrapper<HarnessMemoryDO> byScope(String scopeId) {
         return new LambdaQueryWrapper<HarnessMemoryDO>().eq(HarnessMemoryDO::getScopeHash, hash(scopeId));
     }

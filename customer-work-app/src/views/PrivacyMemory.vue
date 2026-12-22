@@ -4,8 +4,10 @@ import { useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import {
   deleteMyMemories,
+  exportMyMemories,
   fetchMemoryConsent,
   fetchMyMemories,
+  forgetMemory,
   updateMemoryConsent,
 } from '@/api/privacy'
 import type { MemoryConsent, MemoryList } from '@/types/api'
@@ -27,6 +29,13 @@ const loadFailed = ref(false)
 const updating = ref(false)
 
 const granted = computed(() => consent.value?.granted === true)
+
+/** 同一句话会同时出现在记忆与事实里，只展示一次；删除时服务端两处一起删。 */
+const items = computed(() => {
+  const list = memories.value
+  return list ? [...new Set([...list.memories, ...list.facts])] : []
+})
+const isEmpty = computed(() => items.value.length === 0 && !memories.value?.profile)
 
 async function loadAll() {
   loading.value = true
@@ -78,7 +87,7 @@ async function onClear() {
   try {
     await showConfirmDialog({
       title: '清空记忆',
-      message: '将删除已记住的全部内容，但保留开启状态，之后的对话会重新开始积累。',
+      message: '将删除已记住的全部内容，并关闭个性化记忆。之后可以重新开启。',
       confirmButtonText: '清空',
       cancelButtonText: '取消',
     })
@@ -87,10 +96,59 @@ async function onClear() {
   }
   try {
     await deleteMyMemories()
-    memories.value = await fetchMyMemories()
-    showToast('已清空')
+    // 服务端删除时会撤回授权，重新读取才能让开关与实际一致
+    await loadAll()
+    showToast('已清空并关闭')
   } catch {
     // 同上，错误提示由 request 层统一处理
+  }
+}
+
+const deleting = ref<string | null>(null)
+async function onForget(content: string) {
+  if (deleting.value !== null) {
+    return
+  }
+  try {
+    await showConfirmDialog({
+      title: '删除这条记忆',
+      message: `“${content}”将被删除，且无法恢复。`,
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  deleting.value = content
+  try {
+    await forgetMemory(content)
+    memories.value = await fetchMyMemories()
+    showToast('已删除')
+  } catch {
+    // 同上，错误提示由 request 层统一处理
+  } finally {
+    deleting.value = null
+  }
+}
+
+const exporting = ref(false)
+async function onExport() {
+  if (exporting.value) {
+    return
+  }
+  exporting.value = true
+  try {
+    const content = JSON.stringify(await exportMyMemories(), null, 2)
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'memory-export.json'
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    // 同上，错误提示由 request 层统一处理
+  } finally {
+    exporting.value = false
   }
 }
 </script>
@@ -128,18 +186,37 @@ async function onClear() {
       </van-cell-group>
 
       <van-cell-group v-if="granted" inset title="已记住的内容">
-        <van-cell v-if="!memories || memories.count === 0" title="暂无内容">
+        <van-cell v-if="isEmpty" title="暂无内容">
           <template #label>随着对话进行会逐步积累。</template>
         </van-cell>
         <template v-else>
-          <van-cell v-for="(item, i) in memories.memories" :key="'m' + i" :title="item" />
-          <van-cell v-for="(item, i) in memories.facts" :key="'f' + i" :title="item">
-            <template #right-icon><van-tag type="primary" plain>事实</van-tag></template>
+          <van-cell v-for="item in items" :key="item" center :title="item" class="memory-item">
+            <template #right-icon>
+              <van-button
+                size="small"
+                plain
+                type="danger"
+                :loading="deleting === item"
+                :aria-label="`删除记忆：${item}`"
+                @click="onForget(item)"
+                >删除</van-button
+              >
+            </template>
           </van-cell>
         </template>
       </van-cell-group>
 
-      <div v-if="granted && memories && memories.count > 0" class="actions">
+      <van-cell-group v-if="granted && memories?.profile" inset title="助手整理的印象">
+        <van-cell>
+          <template #title>
+            <p class="profile">{{ memories.profile }}</p>
+          </template>
+          <template #label>由多次对话整理而成，不能单独删除某一句，可用下方“清空”一并删除。</template>
+        </van-cell>
+      </van-cell-group>
+
+      <div v-if="granted && !isEmpty" class="actions">
+        <van-button block plain :loading="exporting" @click="onExport">导出已记住的内容</van-button>
         <van-button block plain type="danger" @click="onClear">清空已记住的内容</van-button>
       </div>
     </template>
@@ -159,7 +236,20 @@ async function onClear() {
   color: #969799;
 }
 
+.memory-item :deep(.van-cell__title) {
+  overflow-wrap: anywhere;
+  padding-right: 12px;
+}
+
+.profile {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .actions {
+  display: grid;
+  gap: 12px;
   padding: 16px;
 }
 </style>

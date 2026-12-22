@@ -127,6 +127,7 @@ public enum ResultCode {
     LOGIN_CAPTCHA_UNAVAILABLE(40055, "拼图验证服务暂不可用，请稍后重试"),
 
     WORKSPACE_MESSAGE_CONFLICT(40056, "消息标识已用于不同内容，请保留输入并核对原请求"),
+    AFTER_SALES_STATE_CONFLICT(40057, "售后单状态已变化或须在退款审批中处理，请刷新后重试"),
 
     // 5xxxx 系统兜底
     SYSTEM_ERROR(50000, "系统繁忙，请稍后重试");

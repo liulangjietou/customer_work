@@ -39,6 +39,15 @@ public class MemoryProperties {
      * 调大提升长尾记忆的召回率，代价是每次召回的读放大。
      */
     private int recallScanLimit = 500;
+    /**
+     * 是否按意思召回长期记忆（字面命中不足时用向量相似度补齐）。默认关闭：开启后记忆原文与用户问题
+     * 会发送给向量服务，每轮召回多一次向量调用。端点与维度沿用 semantic-cache.embedding-*。
+     */
+    private boolean semanticRecallEnabled = false;
+    /** 按意思召回的最低相似度（0-1）。与向量模型有关，换模型后要重新校准。 */
+    private double semanticRecallMinScore = 0.5;
+    /** 按意思召回时参与比较的最近记忆条数；决定一个用户首次召回时最多向量化多少条。 */
+    private int semanticRecallCandidateLimit = 100;
     /** 租户解析分隔符：sessionId 形如 tenantA:conv-1 时分隔符前为租户。 */
     private String tenantDelimiter = ":";
     private int retrieveTopK = 5;

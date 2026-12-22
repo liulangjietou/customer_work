@@ -1,6 +1,7 @@
 package com.richard.fyoung.customerwork.data.ticket;
 
 import com.richard.fyoung.customerwork.core.common.PageResult;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 
 import java.util.List;
 import java.util.Optional;
@@ -45,6 +46,11 @@ public interface TicketStore {
 
     /** 按状态查全部（SLA 巡检用）。 */
     List<Ticket> findByStatus(TicketStatus status);
+
+    /** 仍有未关闭工单的租户，巡检没有请求身份，据此逐个恢复上下文；不区分租户的存储归入默认租户。 */
+    default List<String> activeTenants() {
+        return List.of(TenantContext.DEFAULT);
+    }
 
     /** 追加一条工单事件（回填自增主键）。 */
     TicketEvent appendEvent(TicketEvent event);

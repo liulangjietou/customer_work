@@ -261,7 +261,7 @@ class CustomerServiceServiceTest {
 
     @Test
     void classifyIntent_shouldReturnStructuredResult() {
-        IntentResult expected = new IntentResult("refund", "20260613001", true, "用户要求退款");
+        IntentResult expected = new IntentResult("refund", "20260613001", true, "用户要求退款", 0.9);
         Msg structuredMsg = mock(Msg.class);
         when(structuredMsg.hasStructuredData()).thenReturn(true);
         when(structuredMsg.getStructuredData(IntentResult.class)).thenReturn(expected);
@@ -337,7 +337,7 @@ class CustomerServiceServiceTest {
      */
     @Test
     void classifyIntent_shouldUseSeparateAgent() {
-        IntentResult expected = new IntentResult("refund", "", true, "x");
+        IntentResult expected = new IntentResult("refund", "", true, "x", 0.9);
         Msg structuredMsg = mock(Msg.class);
         when(structuredMsg.hasStructuredData()).thenReturn(true);
         when(structuredMsg.getStructuredData(IntentResult.class)).thenReturn(expected);

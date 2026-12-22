@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.ticket.client;
 
 import com.richard.fyoung.customerwork.capability.assist.TicketAssistView;
+import com.richard.fyoung.customerwork.capability.assist.TicketExecutionView;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customeradmin.ticket.dto.OrderDetailVO;
@@ -99,6 +100,12 @@ public class CustomerWorkTicketClient {
     public TicketAssistView assist(String id) {
         return execute(() -> restClient.get().uri(TICKETS_PATH + "/{id}/assist", id)
             .retrieve().body(TicketAssistView.class));
+    }
+
+    /** 智能体在该工单会话里的处理过程。 */
+    public TicketExecutionView execution(String id) {
+        return execute(() -> restClient.get().uri(TICKETS_PATH + "/{id}/execution", id)
+            .retrieve().body(TicketExecutionView.class));
     }
 
     /** 抢单（受理），坐席身份由 X-Agent-Token 携带。 */
@@ -222,10 +229,15 @@ public class CustomerWorkTicketClient {
      * 一处防御，全部调用点复用，避免每个方法各写一遍 try-catch。
      */
     private <T> T execute(Supplier<T> call) {
+        return execute(call, ResultCode.TICKET_STATE_CONFLICT);
+    }
+
+    /** 同包的坐席客户端共用；{@code conflict} 为 409 对应的业务错误码。 */
+    static <T> T execute(Supplier<T> call, ResultCode conflict) {
         try {
             return call.get();
         } catch (RestClientResponseException e) {
-            throw translate(e);
+            throw translate(e, conflict);
         } catch (ResourceAccessException e) {
             // 连接被拒 / 读取超时等 IO 层失败（RestClient 把 IOException 包成 ResourceAccessException）
             log.error("customer-work request io failed, code={}", CLIENT_IO_FAIL, e);
@@ -233,10 +245,10 @@ public class CustomerWorkTicketClient {
         }
     }
 
-    private BizException translate(RestClientResponseException e) {
+    private static BizException translate(RestClientResponseException e, ResultCode conflict) {
         int status = e.getStatusCode().value();
         if (status == HTTP_CONFLICT) {
-            return new BizException(ResultCode.TICKET_STATE_CONFLICT);
+            return new BizException(conflict);
         }
         if (status == HTTP_NOT_FOUND) {
             return new BizException(ResultCode.RESOURCE_NOT_FOUND);

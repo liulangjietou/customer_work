@@ -17,8 +17,18 @@ import org.springframework.http.codec.ServerSentEvent;
 import reactor.core.publisher.Flux;
 import reactor.util.context.ContextView;
 
+import com.richard.fyoung.customeradmin.openapi.dto.OpenImageChatRequest;
+import com.richard.fyoung.customeradmin.openapi.service.OpenChannelImageService;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -41,13 +51,15 @@ class OpenAgentChatControllerTest {
 
     private ChatService chatService;
     private OpenChannelService openChannelService;
+    private OpenChannelImageService imageService;
     private OpenAgentChatController controller;
 
     @BeforeEach
     void setUp() {
         chatService = mock(ChatService.class);
         openChannelService = mock(OpenChannelService.class);
-        controller = new OpenAgentChatController(chatService, openChannelService);
+        imageService = mock(OpenChannelImageService.class);
+        controller = new OpenAgentChatController(chatService, openChannelService, imageService);
         AgentInvocationIdentityContext.set(new AgentInvocationIdentity(
             "default", QuotaSubjectType.API_KEY, "api-key-fingerprint", true));
     }
@@ -101,6 +113,38 @@ class OpenAgentChatControllerTest {
         List<ServerSentEvent<String>> events = result.collectList().block();
 
         assertEquals("\"tenant-a\"", events.get(0).data());
+    }
+
+    /** 走真实的表单绑定：渠道侧上传的字段名与这里不一致时会在这条用例上暴露。 */
+    @Test
+    void imageChatShouldBindMultipartFormAndCarryAttachment() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "image.png", "application/octet-stream", new byte[] {1});
+        when(imageService.accept(eq(AGENT), eq(new OpenChatRequest("s1", "", CHANNEL, APP_KEY, "user-1")), any()))
+            .thenReturn(new OpenChannelImageService.ImageMessage("图中文字", List.of("att-1")));
+        when(chatService.chatStreamForChannel(AGENT, "s1", "图中文字", CHANNEL, List.of("att-1")))
+            .thenReturn(Flux.just(new ChatStreamChunk(ChatNodeKind.ANSWER, "ok")));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        MvcResult started = mvc.perform(multipart("/api/open/agents/{agentCode}/chat/image", AGENT).file(file)
+            .param("sessionId", "s1").param("message", "").param("channelType", CHANNEL)
+            .param("appKey", APP_KEY).param("externalUserId", "user-1")).andReturn();
+        started.getAsyncResult(5000);
+
+        String body = started.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertTrue(body.contains("event:message") && body.contains("\"ok\"") && body.contains("[DONE]"), body);
+    }
+
+    @Test
+    void imageShouldNotBeRecognizedBeforeOwnershipIsVerified() {
+        doThrow(new RuntimeException("not owned")).when(openChannelService)
+            .requireChatAuthorized(AGENT, CHANNEL, APP_KEY, "user-1", "s1");
+
+        List<ServerSentEvent<String>> events = controller.chatWithImage(AGENT,
+            new OpenImageChatRequest("s1", null, CHANNEL, APP_KEY, "user-1"),
+            new MockMultipartFile("file", "image.png", null, new byte[] {1})).collectList().block();
+
+        assertEquals("error", events.get(0).event());
+        verifyNoInteractions(imageService);
     }
 
     private String tenantFrom(ContextView context) {

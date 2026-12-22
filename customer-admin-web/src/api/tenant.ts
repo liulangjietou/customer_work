@@ -43,6 +43,19 @@ export interface TenantPageResult {
   list: TenantVO[]
 }
 
+/** 最近一次租户状态变更的下发结果。 */
+export interface TenantAccessDeliveryVO {
+  operation: string
+  status: string
+  sessionRevocationStatus: string
+  channelDisableStatus: string
+  channelsDisabledCount: number | null
+  attempts: number | null
+  lastError: string | null
+  createdAtMs: number
+  publishedAtMs: number | null
+}
+
 /** 当前登录用户的租户视角，前端据此决定是否渲染租户切换器。 */
 export interface TenantViewVO {
   userTenantId: string | null
@@ -74,6 +87,20 @@ export function updateTenant(data: TenantSaveRequest) {
 /** 冻结 / 恢复 / 退租：只改状态不动数据。 */
 export function changeTenantStatus(id: number, status: string) {
   return request<void>({ url: `/tenant/${id}/status`, method: 'put', params: { status } })
+}
+
+/** 让该租户的全部登录立即失效；账号仍可重新登录。 */
+export function revokeTenantSessions(id: number) {
+  return request<void>({ url: `/tenant/${id}/revoke-sessions`, method: 'post' })
+}
+
+/** 从未变更过状态的租户没有下发记录，返回 null。 */
+export function getTenantAccessDelivery(id: number) {
+  return request<TenantAccessDeliveryVO | null>({
+    url: `/tenant/${id}/access-delivery`,
+    method: 'get',
+    suppressErrorMessage: true,
+  })
 }
 
 export function deleteTenant(id: number) {

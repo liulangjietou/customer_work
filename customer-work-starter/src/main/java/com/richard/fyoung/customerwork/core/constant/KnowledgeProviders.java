@@ -21,7 +21,10 @@ public final class KnowledgeProviders {
     /** 内置内存关键词知识库：语料是代码里硬编码的演示文本，<b>仅供本地开发</b>，生产禁用。 */
     public static final String MEMORY = "memory";
 
-    /** 百炼 Embedding + 内存向量库：真实语义检索，文档需运维侧灌入。 */
+    /**
+     * 百炼 Embedding + 内存向量库。项目内没有灌库入口，启动后向量库恒为空，
+     * 仅供下游自行调用 {@code addDocuments} 的本地验证，<b>生产禁用</b>。
+     */
     public static final String SIMPLE = "simple";
 
     /** 百炼企业知识库。 */
@@ -42,13 +45,14 @@ public final class KnowledgeProviders {
     public static final Set<String> IMPLEMENTED = Set.of(MEMORY, SIMPLE, BAILIAN, DIFY, MANAGED);
 
     /**
-     * 允许在生产使用的取值：{@link #MEMORY} 刻意排除在外。
+     * 允许在生产使用的取值：{@link #MEMORY} 与 {@link #SIMPLE} 刻意排除在外。
      *
-     * <p>它的语料是硬编码演示文本，上生产等于让智能体只认那 4 条政策。这与
+     * <p>{@code simple} 的向量库在进程内且没有灌库入口，上生产等于每次检索都查不到，也不报错。
+     * {@code memory} 的语料是硬编码演示文本，上生产等于让智能体只认那 4 条政策。这与
      * {@code scripts/clear-demo-data.sh} 要清的数据库演示数据是同一类问题的两面，
      * 区别在于代码里的这份没有任何脚本能清理，只能靠配置与门禁挡住。</p>
      */
-    public static final Set<String> PRODUCTION_ALLOWED = Set.of(SIMPLE, BAILIAN, DIFY, MANAGED);
+    public static final Set<String> PRODUCTION_ALLOWED = Set.of(BAILIAN, DIFY, MANAGED);
 
     private KnowledgeProviders() {
     }

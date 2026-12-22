@@ -55,8 +55,9 @@ test('菜单实际拖拽失败恢复服务端顺序，成功后可发布且发�
   await expect(page.getByText('菜单发布暂时失败', { exact: true })).toBeVisible()
   await expect(publish).toBeEnabled()
   await publish.click()
+  // 点击后按钮立即进入加载态，请求稍后才到达，先等到达再核对结果
+  await expect.poll(() => publishes).toBe(2)
   await expect(publish).toBeDisabled()
-  expect(publishes).toBe(2)
   expect(requests).toEqual([1, 2].map(() => ({ items: [{ id: 902, parentId: 0, sort: 1 }, { id: 901, parentId: 0, sort: 2 }] })))
 })
 

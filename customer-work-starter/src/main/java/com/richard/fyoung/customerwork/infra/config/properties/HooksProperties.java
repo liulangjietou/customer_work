@@ -64,8 +64,6 @@ public class HooksProperties {
         private boolean maskEmail = true;
         /** 额外自定义脱敏正则（命中即替换为 replacement）。 */
         private List<String> extraPatterns = new ArrayList<>();
-        /** 是否对工具返回结果在进入上下文前脱敏（默认关闭，开启可能影响模型可用信息）。 */
-        private boolean maskToolResults = false;
     }
 
     /** 合规审计配置。默认关闭。 */
@@ -87,8 +85,6 @@ public class HooksProperties {
          * 不该是一个需要有人想起来去打开的开关。</p>
          */
         private boolean enabled = true;
-        /** 单次请求内最多强制纠错的次数（防止无限自我纠错）。 */
-        private int maxCorrections = 1;
         /**
          * 视为「资金已完成」断言的关键词。
          *

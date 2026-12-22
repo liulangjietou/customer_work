@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerchannel.access;
 
+import com.richard.fyoung.customerchannel.access.model.ChannelImage;
 import com.richard.fyoung.customerchannel.access.model.ChannelInboundMessage;
 import com.richard.fyoung.customerchannel.access.model.ChannelReplySender;
 import com.richard.fyoung.customerchannel.access.support.KeyedSerialExecutor;
@@ -12,7 +13,7 @@ import java.util.UUID;
  * 渠道消息处理管道（与具体渠道解耦）。
  *
  * <p>职责：指令解析（{@code /new}、{@code 新会话} → 重置会话）、普通文本 → resolve 会话 + 对话聚合、
- * 非文本 → 提示。同一会话（{@link ChannelInboundMessage#serialKey()}）串行，不同会话并行。</p>
+ * 图片 → 取图后带图对话、其余类型 → 提示。同一会话（{@link ChannelInboundMessage#serialKey()}）串行，不同会话并行。</p>
  * @author owlzhangfq@gmail.com
  */
 public class ChannelMessagePipeline implements AutoCloseable {
@@ -44,6 +45,10 @@ public class ChannelMessagePipeline implements AutoCloseable {
      */
     void handle(ChannelInboundMessage message, ChannelReplySender reply) {
         try {
+            if (message.getImage() != null) {
+                handleImage(message, reply);
+                return;
+            }
             if (!message.isText()) {
                 reply.send(ChannelAccessConstants.HINT_NON_TEXT);
                 return;
@@ -60,13 +65,8 @@ public class ChannelMessagePipeline implements AutoCloseable {
                 reply.send(ChannelAccessConstants.HINT_NEW_SESSION);
                 return;
             }
-            // 单次问答：本地生成一次性 sessionId，跳过 admin 会话解析，每条消息全新上下文
-            String sessionId = perMessage
-                ? ChannelAccessConstants.ONESHOT_SESSION_PREFIX + UUID.randomUUID().toString().replace("-", "")
-                : adminClient.resolveSession(
-                    message.getChannelType(), message.getAppKey(), message.getExternalUserId());
             String answer = adminClient.chat(
-                message.getAgentCode(), sessionId, text, message.getChannelType(), message.getAppKey(),
+                message.getAgentCode(), sessionOf(message), text, message.getChannelType(), message.getAppKey(),
                 message.getExternalUserId(), properties.getChatTimeoutSeconds());
             reply.send(answer);
         } catch (Exception e) {
@@ -75,6 +75,27 @@ public class ChannelMessagePipeline implements AutoCloseable {
                 message.getChannelType(), message.getExternalUserId(), e);
             replyErrorQuietly(reply);
         }
+    }
+
+    /** 图片没取到是可以让用户重试的事，和服务不可用分开提示。 */
+    private void handleImage(ChannelInboundMessage message, ChannelReplySender reply) {
+        ChannelImage image;
+        try {
+            image = message.getImage().load();
+        } catch (Exception e) {
+            log.error("channel image load failed, code={}, channelType={}, appKey={}",
+                ChannelAccessConstants.CODE_IMAGE_LOAD_FAIL, message.getChannelType(), message.getAppKey(), e);
+            reply.send(ChannelAccessConstants.HINT_IMAGE_FAIL);
+            return;
+        }
+        reply.send(adminClient.chatWithImage(message, sessionOf(message), image, properties.getChatTimeoutSeconds()));
+    }
+
+    /** 单次问答本地生成一次性会话，跳过 admin 会话解析，每条消息全新上下文。 */
+    private String sessionOf(ChannelInboundMessage message) {
+        return isPerMessageMode(message)
+            ? ChannelAccessConstants.ONESHOT_SESSION_PREFIX + UUID.randomUUID().toString().replace("-", "")
+            : adminClient.resolveSession(message.getChannelType(), message.getAppKey(), message.getExternalUserId());
     }
 
     /** 会话模式判定：仅显式 per_message 走单次问答，空值/未知值一律按持续会话（兼容旧配置）。 */

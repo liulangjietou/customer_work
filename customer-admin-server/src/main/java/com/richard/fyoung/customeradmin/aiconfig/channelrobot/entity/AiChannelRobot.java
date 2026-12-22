@@ -21,10 +21,10 @@ public class AiChannelRobot {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** 渠道类型：dingtalk（预留 wecom/wechat）。 */
+    /** 渠道类型：dingtalk / wechat / wecom。 */
     private String channelType;
     private String robotName;
-    /** 渠道 AppKey / ClientId。 */
+    /** 渠道 AppKey / ClientId；企业微信为 CorpID:AgentId。 */
     private String appKey;
     /** AppSecret 的 AES-GCM 密文。 */
     private String appSecretCipher;

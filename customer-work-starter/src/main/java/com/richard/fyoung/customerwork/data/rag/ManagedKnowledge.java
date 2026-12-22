@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.richard.fyoung.customerwork.core.dto.KnowledgeCitation;
 import com.richard.fyoung.customerwork.data.knowledge.embedding.EmbeddingClient;
 import com.richard.fyoung.customerwork.data.knowledge.KnowledgeProjectionStatus;
+import com.richard.fyoung.customerwork.data.knowledge.KnowledgeServingVersions;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeChunkDO;
 import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeVersionDO;
@@ -162,7 +163,7 @@ public class ManagedKnowledge implements Knowledge {
         List<Long> ids = top.stream()
             .map(s -> Long.valueOf(s.match().chunkId()))
             .toList();
-        Map<Long, KnowledgeChunkDO> byId = chunkMapper.selectByIds(ids).stream()
+        Map<Long, KnowledgeChunkDO> byId = chunkMapper.selectForCurrentTenant(ids).stream()
             .collect(Collectors.toMap(KnowledgeChunkDO::getId, c -> c, (a, b) -> a, HashMap::new));
 
         List<Document> documents = new ArrayList<>(top.size());
@@ -208,7 +209,7 @@ public class ManagedKnowledge implements Knowledge {
         }
     }
 
-    /** 解析本租户可用的知识库版本；配置了编码则只取这些，否则取该租户全部已投影版本。 */
+    /** 解析本租户参与检索的版本：每个知识库只取最后发布的一版；配置了编码则只取这些知识库。 */
     private List<KnowledgeVersionDO> resolveVersions() {
         QueryWrapper<KnowledgeVersionDO> wrapper = new QueryWrapper<KnowledgeVersionDO>()
             .eq("tenant_id", TenantContext.require())
@@ -217,7 +218,7 @@ public class ManagedKnowledge implements Knowledge {
             wrapper.in("kb_code", knowledgeBaseCodes);
         }
         List<KnowledgeVersionDO> versions = versionMapper.selectList(wrapper);
-        return versions == null ? List.of() : versions;
+        return KnowledgeServingVersions.select(versions);
     }
 
     private String abbreviate(String text) {

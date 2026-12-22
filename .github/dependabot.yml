@@ -5,6 +5,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Spring Boot 4 与依赖它的 springdoc 3 需要整体迁移，不能单独升版本
+      - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.springdoc:*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
@@ -14,13 +20,26 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # vue-tsc 尚不能配合 TypeScript 7 运行（构建报 ERR_PACKAGE_PATH_NOT_EXPORTED），支持后删除本项
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: "/customer-work-app"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # vue-tsc 尚不能配合 TypeScript 7 运行（构建报 ERR_PACKAGE_PATH_NOT_EXPORTED），支持后删除本项
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: "/"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # 项目以 Java 17（长期支持版）编译和运行，升级 JDK 要与 pom 的 java.version 一起决定
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "maven"

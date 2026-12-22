@@ -29,7 +29,7 @@ import java.io.StringReader;
  * <p>用 JDK 内置 DOM 解析（零额外依赖），并关闭 DTD/外部实体防 XXE（接入层唯一一处防御）。</p>
  * @author owlzhangfq@gmail.com
  */
-final class WeChatXmlMessage {
+public final class WeChatXmlMessage {
 
     private final String toUserName;
     private final String fromUserName;
@@ -39,10 +39,12 @@ final class WeChatXmlMessage {
     private final String msgId;
     private final String event;
     private final String eventKey;
+    /** 图片等临时素材的下载凭证。 */
+    private final String mediaId;
 
     private WeChatXmlMessage(String toUserName, String fromUserName, String createTime,
                              String msgType, String content, String msgId,
-                             String event, String eventKey) {
+                             String event, String eventKey, String mediaId) {
         this.toUserName = toUserName;
         this.fromUserName = fromUserName;
         this.createTime = createTime;
@@ -51,6 +53,7 @@ final class WeChatXmlMessage {
         this.msgId = msgId;
         this.event = event;
         this.eventKey = eventKey;
+        this.mediaId = mediaId;
     }
 
     /**
@@ -74,7 +77,8 @@ final class WeChatXmlMessage {
                 text(doc, "Content"),
                 text(doc, "MsgId"),
                 text(doc, "Event"),
-                text(doc, "EventKey"));
+                text(doc, "EventKey"),
+                text(doc, "MediaId"));
         } catch (Exception e) {
             throw new IllegalArgumentException("invalid wechat callback xml", e);
         }
@@ -141,6 +145,18 @@ final class WeChatXmlMessage {
 
     boolean isText() {
         return ChannelAccessConstants.WECHAT_MSG_TYPE_TEXT.equalsIgnoreCase(msgType);
+    }
+
+    boolean isImage() {
+        return ChannelAccessConstants.WECHAT_MSG_TYPE_IMAGE.equalsIgnoreCase(msgType);
+    }
+
+    boolean isEvent() {
+        return ChannelAccessConstants.WECHAT_MSG_TYPE_EVENT.equalsIgnoreCase(msgType);
+    }
+
+    String getMediaId() {
+        return mediaId;
     }
 
     String getToUserName() {

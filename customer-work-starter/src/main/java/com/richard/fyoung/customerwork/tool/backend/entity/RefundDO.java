@@ -28,7 +28,7 @@ public class RefundDO {
     /** 类型：REFUND/RETURN/EXCHANGE。 */
     private String type;
 
-    /** 状态：PENDING/APPROVED/DENIED。 */
+    /** 状态，取值见 {@code AfterSalesStatuses}。 */
     private String status;
 
     /** 退款金额（退货/换货可空）。 */
@@ -42,4 +42,13 @@ public class RefundDO {
 
     /** 创建时间戳（毫秒）。 */
     private long createdAtMs;
+
+    /** 最近处理人。 */
+    private String operator;
+
+    /** 最近处理说明。 */
+    private String handleNote;
+
+    /** 最近处理时间戳（毫秒，0=未处理）。 */
+    private long handledAtMs;
 }

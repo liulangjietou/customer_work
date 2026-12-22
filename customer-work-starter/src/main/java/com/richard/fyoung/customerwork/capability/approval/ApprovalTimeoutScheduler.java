@@ -16,7 +16,7 @@ import java.util.List;
  *
  * <p>周期性扫描 PENDING 审批单，超过 {@code human-approval.timeout-seconds} 未决策的按配置策略处理：</p>
  * <ul>
- *   <li><b>escalate</b>（默认）：保持 PENDING 但记录告警日志，等待人工升级处理；</li>
+ *   <li><b>escalate</b>（默认）：保持 PENDING，向坐席发出一次超时提醒；</li>
  *   <li><b>deny</b>：自动拒绝，释放占用的资源（适用于"超时视为放弃"场景）。</li>
  * </ul>
  *
@@ -91,7 +91,10 @@ public class ApprovalTimeoutScheduler {
                     "APPROVAL-TIMEOUT-DENY-FAIL", req.getId(), e);
             }
         } else {
-            // escalate：记录告警，保持 PENDING 等待人工升级
+            // escalate：保持 PENDING，向坐席提醒一次；没抢到提醒资格说明已经提醒过
+            if (!approvalService.remindOverdue(req)) {
+                return;
+            }
             log.info("approval timeout escalation: id={}, type={}, order={}, session={}, createdAt={}, age={}s",
                 req.getId(), req.getType(), req.getOrderId(), req.getSessionId(),
                 req.getCreatedAtMs(), (System.currentTimeMillis() - req.getCreatedAtMs()) / 1000);
@@ -117,14 +120,17 @@ public class ApprovalTimeoutScheduler {
         }
     }
 
-    /** 内存巡检没有请求身份，按实际分区逐租户执行；显式租户调用仍只处理当前租户。 */
+    /**
+     * 巡检没有请求身份，按存储给出的租户逐个恢复上下文；显式租户调用仍只处理当前租户。
+     * JDBC 存储同样需要：开启多租户后缺上下文的查询会被拦截器拒绝，超时与重试都不会执行。
+     */
     private void runWithinStoredTenants(Runnable action) {
-        if (!TenantContext.isPresent() && approvalService.getStore() instanceof InMemoryApprovalStore memoryStore) {
-            for (String tenantId : memoryStore.tenantIds()) {
-                TenantContext.runWith(tenantId, action);
-            }
+        if (TenantContext.isPresent()) {
+            action.run();
             return;
         }
-        action.run();
+        for (String tenantId : approvalService.getStore().activeTenants()) {
+            TenantContext.runWith(tenantId, action);
+        }
     }
 }

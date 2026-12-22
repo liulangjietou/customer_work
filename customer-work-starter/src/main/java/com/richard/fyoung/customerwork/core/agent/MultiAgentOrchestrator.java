@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.core.agent;
 
+import com.richard.fyoung.customerwork.capability.approval.PendingApprovalService;
 import com.richard.fyoung.customerwork.capability.handoff.HandoffService;
 import com.richard.fyoung.customerwork.capability.typesafe.JevDecisionService;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
@@ -112,6 +113,9 @@ public class MultiAgentOrchestrator {
     private JevDecisionService jevDecisionService;
     /** 可为 null：未装配工单服务时，内部调用上报的转人工只记日志，说明照常追加。 */
     private HandoffService handoffService;
+
+    /** 可为 null：未装配审批服务时退款只登记售后工单。 */
+    private PendingApprovalService approvalService;
     /**
      * 治理中间件装配器：与 {@code CustomerServiceAgentFactory} 共用同一份装配。
      *
@@ -176,6 +180,12 @@ public class MultiAgentOrchestrator {
         this.handoffService = handoffService;
     }
 
+    /** 审批服务（可选）：注入后专家登记的退款同样进入人工审批，理由同 {@link #setJevDecisionService}。 */
+    @Autowired(required = false)
+    void setApprovalService(PendingApprovalService approvalService) {
+        this.approvalService = approvalService;
+    }
+
     /** 测试可注入指标注册表（避免暴露 setter 给生产链路误用）。 */
     void setMeterRegistry(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
@@ -212,7 +222,12 @@ public class MultiAgentOrchestrator {
      * 这里每次新建——纯对象组装、不含 IO，成本远低于一次模型调用。</p>
      */
     public List<ReActAgent> buildSpecialists() {
-        return enabledExperts().stream().map(this::specialist).collect(Collectors.toList());
+        return buildSpecialists(null);
+    }
+
+    /** 带用户会话构建：售后专家登记退款时，审批单需要关联到真实会话。 */
+    public List<ReActAgent> buildSpecialists(String sessionId) {
+        return enabledExperts().stream().map(expert -> specialist(expert, sessionId)).collect(Collectors.toList());
     }
 
     /**
@@ -230,10 +245,10 @@ public class MultiAgentOrchestrator {
         return experts;
     }
 
-    private ReActAgent specialist(MultiAgentProperties.Expert expert) {
+    private ReActAgent specialist(MultiAgentProperties.Expert expert, String sessionId) {
         Toolkit toolkit = new DefaultActiveGroupsToolkit();
         for (String group : expert.getToolGroups()) {
-            Object tool = toolFor(group);
+            Object tool = toolFor(group, sessionId);
             if (tool == null) {
                 // 刻意记 error 而不是静默跳过：「配了不生效」比没有这个配置项更糟，
                 // 而这种错配只会表现为「这个专家什么都查不到」，从日志里看不出原因。
@@ -253,12 +268,13 @@ public class MultiAgentOrchestrator {
      * 那几个组它手里没有。要支持全部七个组，得把这三个 backend 换成 {@code ToolRegistrar}——
      * 而那会改动它的三个构造器与九处测试调用点，是独立的一件事。</p>
      */
-    private Object toolFor(String group) {
+    private Object toolFor(String group, String sessionId) {
         if (ToolRegistrar.GROUP_ORDER.equals(group)) {
             return new OrderTools(orderBackend);
         }
         if (ToolRegistrar.GROUP_AFTER_SALES.equals(group)) {
-            return new AfterSalesTools(afterSalesBackend);
+            // 审批单必须关联真实会话；没有会话时只登记售后工单，由坐席在处理台直接处理
+            return new AfterSalesTools(afterSalesBackend, sessionId == null ? null : approvalService, sessionId);
         }
         if (ToolRegistrar.GROUP_KNOWLEDGE.equals(group)) {
             return new KnowledgeBaseTools(knowledgeBackend);
@@ -296,7 +312,7 @@ public class MultiAgentOrchestrator {
             log.info("multi-agent orchestration disabled by configuration, sessionId={}", sessionId);
             return Mono.just(DISABLED_REPLY);
         }
-        List<ReActAgent> all = buildSpecialists();
+        List<ReActAgent> all = buildSpecialists(sessionId);
         Msg msg = userMsg(userText);
         ConversationTurn turn = ConversationTurn.open(sessionId);
         RuntimeContext consultCtx = delegatedContext(turn, "consult");
@@ -411,8 +427,14 @@ public class MultiAgentOrchestrator {
                 router -> AgentResourceCloser.closeQuietly(router, "multi-agent-router"))
             .map(message -> message.getStructuredData(IntentResult.class))
             .map(intent -> {
+                if (intent.lessConfidentThan(properties.getMultiAgent().getRouteMinConfidence())) {
+                    log.info("multi-agent routing: low confidence, use all experts, intent={}, confidence={}",
+                        intent.intent(), intent.confidence());
+                    recordRoute("low-confidence", all.size());
+                    return all;
+                }
                 List<ReActAgent> picked = expertsForIntent(intent.intent(), all);
-                log.info("multi-agent routing: intent={}, picked={}", intent.intent(),
+                log.info("multi-agent routing: intent={}, confidence={}, picked={}", intent.intent(), intent.confidence(),
                     picked.stream().map(ReActAgent::getName).collect(Collectors.toList()));
                 recordRoute(intent.intent(), picked.size());
                 return picked;
@@ -551,7 +573,8 @@ public class MultiAgentOrchestrator {
         ReActAgent.Builder builder = ReActAgent.builder()
             .name("RouterAgent")
             .sysPrompt("你是客服分诊器。判断用户消息意图并归类为：order（订单/物流）、refund（退款/售后）、"
-                + "complaint（投诉）、consult（政策咨询）、other。只输出结构化结果，不要调用工具。")
+                + "complaint（投诉）、consult（政策咨询）、other。confidence 填 0 到 1 的把握程度，拿不准或同时涉及多类诉求时给低值。"
+                + "只输出结构化结果，不要调用工具。")
             .model(model)
             .toolkit(new ManagedToolkit())
             .maxIters(1);

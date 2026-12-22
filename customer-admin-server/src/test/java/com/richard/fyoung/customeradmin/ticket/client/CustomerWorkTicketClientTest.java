@@ -88,6 +88,20 @@ class CustomerWorkTicketClientTest {
     }
 
     @Test
+    void executionMustReadTicketScopedSteps() {
+        server.expect(requestTo(BASE_URL + "/api/customer/agent/tickets/TK-1/execution"))
+            .andExpect(method(HttpMethod.GET))
+            .andRespond(withSuccess("""
+                {"ticketId":"TK-1","dialogStage":"PROCESSING","recorded":true,"complete":true,
+                "steps":[{"type":"tool-call","tool":"queryOrder","createdAtMs":1}]}
+                """, MediaType.APPLICATION_JSON));
+        var result = client.execution("TK-1");
+        assertEquals("PROCESSING", result.dialogStage());
+        assertEquals("queryOrder", result.steps().get(0).tool());
+        server.verify();
+    }
+
+    @Test
     void messages_shouldParse200JsonArray() {
         server.expect(requestTo(containsString("/api/customer/agent/tickets/TK-1007/messages")))
             .andExpect(method(HttpMethod.GET))

@@ -1,6 +1,8 @@
 package com.richard.fyoung.customerchannel.access;
 
+import com.richard.fyoung.customerchannel.access.model.ChannelImage;
 import com.richard.fyoung.customerchannel.access.model.ChannelInboundMessage;
+import com.richard.fyoung.customerchannel.access.spi.ChannelImageSource;
 import com.richard.fyoung.customerchannel.access.model.ChannelReplySender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +67,33 @@ class ChannelMessagePipelineTest {
         assertEquals(List.of(ChannelAccessConstants.HINT_NON_TEXT), replies);
         verify(client, never()).resolveSession(TYPE, "ak1", "userA");
         verify(client, never()).chat("agentX", "s1", "x", TYPE, "ak1", "userA", 300);
+    }
+
+    @Test
+    void shouldChatWithImageInResolvedSession() {
+        ChannelImage image = new ChannelImage(new byte[] {1}, "png");
+        ChannelInboundMessage message = image(() -> image);
+        when(client.resolveSession(TYPE, "ak1", "userA")).thenReturn("s1");
+        when(client.chatWithImage(message, "s1", image, 300)).thenReturn("看到了订单号");
+
+        pipeline.handle(message, reply);
+
+        assertEquals(List.of("看到了订单号"), replies);
+    }
+
+    @Test
+    void shouldAskToResendWhenImageCannotBeLoaded() {
+        pipeline.handle(image(() -> {
+            throw new IllegalStateException("expired");
+        }), reply);
+
+        assertEquals(List.of(ChannelAccessConstants.HINT_IMAGE_FAIL), replies);
+        verify(client, never()).resolveSession(TYPE, "ak1", "userA");
+    }
+
+    private ChannelInboundMessage image(ChannelImageSource source) {
+        return new ChannelInboundMessage(TYPE, "ak1", "agentX",
+            ChannelAccessConstants.SESSION_MODE_CONTINUOUS, "userA", false, "", source);
     }
 
     @Test

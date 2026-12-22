@@ -16,6 +16,15 @@ public final class ChannelTypes {
     /** 微信公众号。 */
     public static final String WECHAT = "wechat";
 
+    /** 企业微信自建应用。 */
+    public static final String WECOM = "wecom";
+
+    /** 企业微信机器人的 AppKey 由 CorpID 与 AgentId 组成，两者之间的分隔符。 */
+    public static final String WECOM_APP_KEY_SEPARATOR = ":";
+
+    /** 企业微信 AppKey 格式：后台保存时与渠道侧解析时用同一条规则。 */
+    public static final String WECOM_APP_KEY_PATTERN = "[A-Za-z0-9_-]{1,64}:\\d{1,9}";
+
     private ChannelTypes() {
     }
 }

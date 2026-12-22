@@ -67,7 +67,7 @@ class AfterSalesToolsNativeContextTest {
         doAnswer(invocation -> {
             approvalScope.set(Scope.capture());
             return invocation.callRealMethod();
-        }).when(service).submit(any(), anyString(), anyString(), anyString(), anyString());
+        }).when(service).submit(any(), anyString(), anyString(), anyString(), anyString(), any());
         var toolkit = toolkit(new AfterSalesTools(backend, service, SESSION));
         var callerBefore = Scope.forTenant("caller-before");
         callerBefore.install();
@@ -232,6 +232,9 @@ class AfterSalesToolsNativeContextTest {
         return mock(AfterSalesBackend.class, invocation -> {
             if (invocation.getMethod().getDeclaringClass() != AfterSalesBackend.class) {
                 return Answers.RETURNS_DEFAULTS.answer(invocation);
+            }
+            if (invocation.getMethod().isDefault()) {
+                return invocation.callRealMethod();
             }
             captured.set(new BackendCall(invocation.getMethod().getName(), Scope.capture()));
             return reply.get();

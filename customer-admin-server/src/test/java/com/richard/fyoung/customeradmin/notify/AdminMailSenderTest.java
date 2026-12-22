@@ -1,5 +1,7 @@
 package com.richard.fyoung.customeradmin.notify;
 
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -61,21 +63,25 @@ class AdminMailSenderTest {
 
     /** 发件人显式配置优先，留空时退回 SMTP 账号本身——两处各写一遍就会出现口径分叉。 */
     @Test
-    void send_shouldFallBackToSmtpUsernameAsSenderAddress() {
+    void send_shouldFallBackToSmtpUsernameAsSenderAddress() throws AddressException {
         properties.setEnabled(true);
 
         sender(javaMailSender).send("richard@example.com", "标题", "正文");
 
         ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(javaMailSender).send(captor.capture());
-        assertEquals("smtp-user@example.com", captor.getValue().getFrom());
+        InternetAddress from = new InternetAddress(captor.getValue().getFrom());
+        assertEquals("smtp-user@example.com", from.getAddress());
+        assertEquals("客服智能体平台", from.getPersonal(), "收件人要能看到配置的发件人名称");
 
-        properties.setFrom("noreply@example.com");
+        properties.setFrom("客服中心 <noreply@example.com>");
         JavaMailSender another = mock(JavaMailSender.class);
         sender(another).send("richard@example.com", "标题", "正文");
         ArgumentCaptor<SimpleMailMessage> second = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(another).send(second.capture());
-        assertEquals("noreply@example.com", second.getValue().getFrom());
+        InternetAddress explicit = new InternetAddress(second.getValue().getFrom());
+        assertEquals("noreply@example.com", explicit.getAddress());
+        assertEquals("客服中心", explicit.getPersonal(), "地址里已带名称时以它为准");
     }
 
     /** 发不出去一律抛，吞不吞由调用方按语义决定：审核通知吞，注册验证码不能吞。 */

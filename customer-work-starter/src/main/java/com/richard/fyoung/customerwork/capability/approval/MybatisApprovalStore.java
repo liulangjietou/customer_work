@@ -1,6 +1,11 @@
 package com.richard.fyoung.customerwork.capability.approval;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.richard.fyoung.customerwork.core.common.PageResult;
+import com.richard.fyoung.customerwork.safety.tenant.CrossTenantOperations;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.richard.fyoung.customerwork.capability.approval.entity.ApprovalRequestDO;
 import com.richard.fyoung.customerwork.capability.approval.mapper.ApprovalMapper;
 import org.slf4j.Logger;
@@ -86,7 +91,7 @@ public class MybatisApprovalStore implements ApprovalStore {
     @Override
     public Optional<ApprovalRequest> find(String id) {
         try {
-            ApprovalRequestDO entity = mapper.selectById(id);
+            ApprovalRequestDO entity = mapper.selectOne(scoped().eq("id", id));
             return entity == null ? Optional.empty() : Optional.of(toDomain(entity));
         } catch (Exception e) {
             log.error("[MybatisApprovalStore] find failed, errorCode={}, id={}", "APPROVAL-STORE-FIND-FAIL", id, e);
@@ -97,7 +102,7 @@ public class MybatisApprovalStore implements ApprovalStore {
     @Override
     public List<ApprovalRequest> findAll() {
         try {
-            return toDomainList(mapper.selectList(null));
+            return toDomainList(mapper.selectList(scoped()));
         } catch (Exception e) {
             log.error("[MybatisApprovalStore] findAll failed, errorCode={}", "APPROVAL-STORE-FINDALL-FAIL", e);
             throw new IllegalStateException("failed to list approvals", e);
@@ -107,14 +112,41 @@ public class MybatisApprovalStore implements ApprovalStore {
     @Override
     public List<ApprovalRequest> findByStatus(ApprovalStatus status) {
         try {
-            QueryWrapper<ApprovalRequestDO> wrapper = new QueryWrapper<>();
-            wrapper.eq("status", status.name());
-            return toDomainList(mapper.selectList(wrapper));
+            return toDomainList(mapper.selectList(scoped().eq("status", status.name())));
         } catch (Exception e) {
             log.error("[MybatisApprovalStore] findByStatus failed, errorCode={}, status={}",
                 "APPROVAL-STORE-FINDBYSTATUS-FAIL", status, e);
             throw new IllegalStateException("failed to list approvals by status: " + status, e);
         }
+    }
+
+    @Override
+    public Optional<ApprovalRequest> findByRefundNo(String refundNo) {
+        if (refundNo == null) {
+            return Optional.empty();
+        }
+        return mapper.selectList(scoped().eq("refund_no", refundNo).last("LIMIT 1"))
+            .stream().findFirst().map(this::toDomain);
+    }
+
+    @Override
+    public PageResult<ApprovalRequest> page(ApprovalStatus status, String orderId, int page, int size) {
+        IPage<ApprovalRequestDO> rows = mapper.selectPage(Page.of(page, size), scoped()
+            .eq(status != null, "status", status == null ? null : status.name())
+            .eq(orderId != null, "order_id", orderId)
+            .orderByDesc("created_at_ms", "id"));
+        return new PageResult<>(rows.getTotal(), toDomainList(rows.getRecords()));
+    }
+
+    @Override
+    public boolean claimReminder(String id, long remindedAtMs) {
+        return mapper.claimReminder(id, remindedAtMs) == 1;
+    }
+
+    /** 巡检没有请求身份，这里只读出租户编码；单据仍由巡检逐租户恢复上下文后处理。 */
+    @Override
+    public List<String> activeTenants() {
+        return CrossTenantOperations.execute(mapper::selectActiveTenants);
     }
 
     @Override
@@ -135,9 +167,19 @@ public class MybatisApprovalStore implements ApprovalStore {
         return result;
     }
 
+    /**
+     * 查询显式限定当前租户：未启用租户插件的部署里，审批单与售后工单也必须按同一租户对应，
+     * 不能凭单号读到其他租户的审批。没有租户上下文时不附加条件，由租户插件决定是否放行。
+     */
+    private static QueryWrapper<ApprovalRequestDO> scoped() {
+        return new QueryWrapper<ApprovalRequestDO>()
+            .eq(TenantContext.isPresent(), "tenant_id", TenantContext.get());
+    }
+
     /** 领域对象 → 持久化对象（枚举以 name 落库）。 */
     private ApprovalRequestDO toDO(ApprovalRequest request) {
         ApprovalRequestDO entity = new ApprovalRequestDO();
+        entity.setTenantId(TenantContext.require());
         entity.setId(request.getId());
         entity.setType(request.getType().name());
         entity.setSessionId(request.getSessionId());
@@ -152,6 +194,7 @@ public class MybatisApprovalStore implements ApprovalStore {
         entity.setExecutionStatus(request.getExecutionStatus().name());
         entity.setExecutionFailureReason(request.getExecutionFailureReason());
         entity.setExecutionAttempts(request.getExecutionAttempts());
+        entity.setRefundNo(request.getRefundNo());
         return entity;
     }
 
@@ -171,6 +214,7 @@ public class MybatisApprovalStore implements ApprovalStore {
             entity.getDecidedAtMs(),
             ExecutionStatus.valueOf(entity.getExecutionStatus()),
             entity.getExecutionFailureReason(),
-            entity.getExecutionAttempts());
+            entity.getExecutionAttempts(),
+            entity.getRefundNo());
     }
 }

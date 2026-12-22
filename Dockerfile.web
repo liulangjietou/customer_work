@@ -1,0 +1,21 @@
+# 前端静态站镜像，两个前端共用：
+#   docker build -f Dockerfile.web --build-arg APP=customer-admin-web -t customer-work/admin-web:latest .
+#   docker build -f Dockerfile.web --build-arg APP=customer-work-app  -t customer-work/user-web:latest .
+# 构建上下文见 Dockerfile.web.dockerignore（根目录的 .dockerignore 排除了前端目录，这里不能沿用）。
+
+# ---- build stage ----
+FROM node:24-alpine AS build
+ARG APP
+WORKDIR /build
+COPY ${APP}/package.json ${APP}/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ${APP}/ ./
+RUN npm run build
+
+# ---- runtime stage（非 root 运行，监听 8080）----
+FROM nginxinc/nginx-unprivileged:1.28-alpine
+ARG APP
+COPY docker/web/${APP}.conf.template /etc/nginx/templates/default.conf.template
+COPY docker/web/proxy.inc docker/web/static.inc /etc/nginx/includes/
+COPY --from=build /build/dist /usr/share/nginx/html
+EXPOSE 8080

@@ -33,5 +33,7 @@ class LongTermMemoryStoreCompatibilityTest {
 
         assertThrows(UnsupportedOperationException.class,
             () -> legacyStore.list("tenant-a:user-1", 10));
+        assertThrows(UnsupportedOperationException.class,
+            () -> legacyStore.eraseFact("tenant-a:user-1", "偏好顺丰"));
     }
 }

@@ -1,23 +1,83 @@
 package com.richard.fyoung.customerworkapp.config;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import org.springframework.boot.context.properties.bind.Binder;
+import java.io.IOException;
+import java.util.Map;
 import com.richard.fyoung.customerwork.core.constant.DevDefaultCredentials;
 import com.richard.fyoung.customerwork.core.constant.KnowledgeProviders;
 import com.richard.fyoung.customerwork.data.attachment.AttachmentProperties;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
+import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.SecurityProperties;
 import com.richard.fyoung.customerwork.safety.security.ApiKeySecretHasher;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.io.ClassPathResource;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 生产启动门禁单元测试。 */
 class ProductionReadinessValidatorTest {
+
+    /** 照着 K8s 清单填完占位符就应当能启动；清单漏配在集群里只表现为 Pod 反复重启。 */
+    @Test
+    void k8sManifests_shouldSatisfyProductionChecks() throws IOException {
+        // 实例的回执令牌由 initContainer 按序号写入，不在 envFrom 里
+        Binder binder = Binder.get(K8sManifestEnvironment.load(Map.of(
+            "CUSTOMER_WORK_NACOS_RUNTIME_CONFIG_ACK_TOKEN", "REPLACE_WITH_APP_0_ACK_TOKEN")));
+        CustomerWorkProperties properties = binder.bind("customer-work", CustomerWorkProperties.class).get();
+        AttachmentProperties attachment =
+            binder.bind("customer-work.attachment", AttachmentProperties.class).get();
+
+        assertDoesNotThrow(() -> new ProductionReadinessValidator(properties, attachment).afterPropertiesSet());
+        assertTrue(properties.getDistributed().isSchedulerLeaseEnabled(), "多副本下巡检必须互斥");
+    }
+
+    /**
+     * 环境变量名拼错不会报错，只会静默沿用默认值。
+     *
+     * <p>带连字符的配置项必须逐段用下划线分开：{@code counter-mode} 写成 {@code COUNTERMODE} 就绑定不上。</p>
+     */
+    @Test
+    void k8sManifests_shouldOnlyUseEffectiveVariableNames() throws IOException {
+        Set<String> effective = new HashSet<>();
+        Enumeration<URL> resources =
+            getClass().getClassLoader().getResources("META-INF/spring-configuration-metadata.json");
+        while (resources.hasMoreElements()) {
+            for (JsonNode property : new ObjectMapper().readTree(resources.nextElement()).path("properties")) {
+                effective.add(property.path("name").asText().replaceAll("[.-]", "_").toUpperCase(Locale.ROOT));
+            }
+        }
+        assertTrue(effective.contains("CUSTOMER_WORK_DISTRIBUTED_COUNTER_MODE"), "配置元数据应已生成");
+        String yml = Files.readString(Path.of("src/main/resources/application.yml"))
+            + Files.readString(Path.of("src/main/resources/application-prod.yml"));
+
+        List<String> ignored = K8sManifestEnvironment.variables().stream()
+            .filter(name -> name.startsWith("CUSTOMER_WORK_"))
+            .filter(name -> !effective.contains(name) && !yml.contains("${" + name + ":") && !yml.contains("${" + name + "}"))
+            .toList();
+
+        assertEquals(List.of(), ignored);
+    }
 
     @Test
     void validProductionProperties_shouldPass() {
@@ -57,6 +117,45 @@ class ProductionReadinessValidatorTest {
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
             () -> new ProductionReadinessValidator(properties, attachment).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.rag.provider"));
+    }
+
+    /** 用户端没有确认界面，ASK 规则会让退款、转人工永远不执行。 */
+    @Test
+    void askToolsWithoutConfirmationUi_shouldFailInProduction() {
+        CustomerWorkProperties properties = validProperties();
+        properties.getHarness().getPermission().setEnabled(true);
+        properties.getHarness().getPermission().setAskTools(List.of("transferToHuman"));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(properties, validAttachmentProperties()).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.harness.permission.ask-tools"));
+    }
+
+    /** 直接绑定生产 yml：门禁拦得住错误配置还不够，仓库自带的这一份就必须是对的。 */
+    @Test
+    void shippedProductionProfile_shouldNotAskForConfirmation() throws IOException {
+        StandardEnvironment environment = new StandardEnvironment();
+        new YamlPropertySourceLoader().load("prod", new ClassPathResource("application-prod.yml"))
+            .forEach(environment.getPropertySources()::addLast);
+
+        HarnessProperties.Permission permission = Binder.get(environment)
+            .bind("customer-work.harness.permission", HarnessProperties.Permission.class).get();
+
+        assertTrue(permission.isEnabled());
+        assertTrue(permission.getAskTools().isEmpty());
+    }
+
+    /** simple 的向量库没有灌库入口，上生产等于每次检索都查不到且不报错。 */
+    @Test
+    void simpleKnowledge_shouldFail() {
+        CustomerWorkProperties properties = validProperties();
+        properties.getRag().setProvider(KnowledgeProviders.SIMPLE);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(properties, validAttachmentProperties()).afterPropertiesSet());
 
         assertTrue(error.getMessage().contains("customer-work.rag.provider"));
     }
@@ -222,7 +321,7 @@ class ProductionReadinessValidatorTest {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         // 生产禁用内置演示知识库（provider=memory 的语料是硬编码的 4 条政策文本），
         // 基准配置必须给一个合法取值，否则本类其余用例会因这条新门禁连带全红。
-        properties.getRag().setProvider(KnowledgeProviders.SIMPLE);
+        properties.getRag().setProvider(KnowledgeProviders.MANAGED);
         properties.getModel().setApiKey("model-secret");
         properties.getSession().getMysql().setPassword("database-secret");
         properties.getSession().getMysql().setMigrationEnabled(true);

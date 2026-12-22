@@ -17,6 +17,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -34,8 +35,6 @@ public class DingTalkStreamConnector implements ImChannelConnector {
 
     /** 群聊会话类型标识（钉钉：1=单聊，2=群聊）。 */
     private static final String CONVERSATION_TYPE_GROUP = "2";
-    /** 文本消息类型。 */
-    private static final String MSG_TYPE_TEXT = "text";
     /** markdown 标题取正文前若干字符。 */
     private static final int MARKDOWN_TITLE_MAX = 12;
     /** sessionWebhook POST 超时。 */
@@ -44,6 +43,7 @@ public class DingTalkStreamConnector implements ImChannelConnector {
     private final ChannelRobot robot;
     private final ChannelMessagePipeline pipeline;
     private final WebClient replyWebClient;
+    private final DingTalkImageClient imageClient;
 
     private volatile DingTalkStreamClient streamClient;
     private volatile boolean running;
@@ -52,6 +52,7 @@ public class DingTalkStreamConnector implements ImChannelConnector {
         this.robot = robot;
         this.pipeline = pipeline;
         this.replyWebClient = replyWebClient;
+        this.imageClient = new DingTalkImageClient(robot, DingTalkChannelProperties.DEFAULT_API_BASE, replyWebClient);
     }
 
     @Override
@@ -100,9 +101,8 @@ public class DingTalkStreamConnector implements ImChannelConnector {
                 ChannelAccessConstants.CODE_HANDLE_FAIL, robot.getAppKey());
             return;
         }
-        String msgType = data.path("msgtype").asText("");
-        boolean isText = MSG_TYPE_TEXT.equalsIgnoreCase(msgType);
-        String content = data.path("text").path("content").asText("");
+        DingTalkInboundContent content = DingTalkInboundContent.of(data);
+        List<String> images = content.downloadCodes();
         String externalUserId = externalUserId(
             data.path("conversationType").asText(""),
             data.path("conversationId").asText(""),
@@ -110,9 +110,17 @@ public class DingTalkStreamConnector implements ImChannelConnector {
 
         ChannelInboundMessage inbound = new ChannelInboundMessage(
             ChannelAccessConstants.CHANNEL_TYPE_DINGTALK, robot.getAppKey(), robot.getAgentCode(),
-            robot.getSessionMode(), externalUserId, isText, content);
+            robot.getSessionMode(), externalUserId, content.hasText(), textOf(content),
+            images.isEmpty() ? null : () -> imageClient.download(images.get(0)));
         ChannelReplySender reply = replyText -> sendMarkdown(sessionWebhook, replyText);
         pipeline.submit(inbound, reply);
+    }
+
+    /** 一条消息只识别第一张图片；多出来的如实告诉智能体，由它请用户分开发，而不是悄悄丢掉。 */
+    static String textOf(DingTalkInboundContent content) {
+        int images = content.downloadCodes().size();
+        return images <= 1 ? content.text()
+            : content.text() + "\n（用户一次发了 " + images + " 张图片，只能看到第一张）";
     }
 
     /**

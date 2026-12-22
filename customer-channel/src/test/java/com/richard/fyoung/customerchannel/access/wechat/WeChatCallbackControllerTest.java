@@ -3,9 +3,12 @@ package com.richard.fyoung.customerchannel.access.wechat;
 import com.richard.fyoung.customerchannel.access.ChannelAccessConstants;
 import com.richard.fyoung.customerchannel.access.ChannelAccessProperties;
 import com.richard.fyoung.customerchannel.access.ChannelMessagePipeline;
+import com.richard.fyoung.customerchannel.access.model.ChannelInboundMessage;
 import com.richard.fyoung.customerchannel.access.model.ChannelRobot;
+import com.richard.fyoung.customerchannel.access.wecom.WeComConnectorFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import javax.crypto.Cipher;
@@ -31,6 +34,7 @@ import static org.mockito.Mockito.verify;
 /** 微信回调测试：时间窗、明文/安全模式、nonce 回放、消息幂等与存储故障 fail-closed。 */
 class WeChatCallbackControllerTest {
 
+    private static final String CORP_ID = "ww0123456789abcdef";
     private static final String APP_ID = "wx-app-1";
     private static final String TOKEN = "callback-token-1";
     private static final String TIMESTAMP = "1700000000";
@@ -219,6 +223,51 @@ class WeChatCallbackControllerTest {
         verify(pipeline, never()).submit(any(), any());
     }
 
+    @Test
+    void weComCallbackShouldDecryptWithCorpIdAndDispatchToTheRightApp() throws Exception {
+        registerWeCom();
+        String echo = encrypt("echo-wecom", CORP_ID);
+        assertEquals("echo-wecom", controller.verifyWeCom(CORP_ID, "1000002",
+            sign(TOKEN, TIMESTAMP, "nonce-get", echo), TIMESTAMP, "nonce-get", echo, new MockHttpServletResponse()));
+
+        String encrypted = encrypt(textXml("wecom-1"), CORP_ID);
+        String output = controller.receiveWeCom(CORP_ID, "1000002", sign(TOKEN, TIMESTAMP, NONCE, encrypted),
+            TIMESTAMP, NONCE, "<xml><Encrypt>" + encrypted + "</Encrypt></xml>", new MockHttpServletResponse());
+
+        assertEquals(ChannelAccessConstants.WECHAT_CALLBACK_SUCCESS, output);
+        ArgumentCaptor<ChannelInboundMessage> captor = ArgumentCaptor.forClass(ChannelInboundMessage.class);
+        verify(pipeline).submit(captor.capture(), any());
+        assertEquals(ChannelAccessConstants.CHANNEL_TYPE_WECOM, captor.getValue().getChannelType());
+        assertEquals(CORP_ID + ":1000002", captor.getValue().getAppKey());
+    }
+
+    @Test
+    void weComCallbackShouldRejectPlaintextOtherCorpAndUnknownApp() throws Exception {
+        registerWeCom();
+        MockHttpServletResponse plaintext = new MockHttpServletResponse();
+        controller.receiveWeCom(CORP_ID, "1000002", sign(TOKEN, TIMESTAMP, NONCE),
+            TIMESTAMP, NONCE, textXml("wecom-1"), plaintext);
+        assertEquals(403, plaintext.getStatus(), "配置里写了明文也不能放过未加密的请求");
+
+        String foreign = encrypt(textXml("wecom-2"), "ww-other-corp");
+        MockHttpServletResponse otherCorp = new MockHttpServletResponse();
+        controller.receiveWeCom(CORP_ID, "1000002", sign(TOKEN, TIMESTAMP, NONCE, foreign),
+            TIMESTAMP, NONCE, "<xml><Encrypt>" + foreign + "</Encrypt></xml>", otherCorp);
+        assertEquals(403, otherCorp.getStatus());
+
+        MockHttpServletResponse unknown = new MockHttpServletResponse();
+        controller.receiveWeCom(CORP_ID, "1000003", "sig", TIMESTAMP, NONCE, "", unknown);
+        assertEquals(404, unknown.getStatus());
+        verify(pipeline, never()).submit(any(), any());
+    }
+
+    private void registerWeCom() {
+        ChannelRobot robot = new ChannelRobot(2L, ChannelAccessConstants.CHANNEL_TYPE_WECOM, "企微客服",
+            CORP_ID + ":1000002", "secret", TOKEN, "agent-x", ChannelAccessConstants.SESSION_MODE_CONTINUOUS,
+            ChannelAccessConstants.WECHAT_CALLBACK_MODE_PLAINTEXT, ENCODING_AES_KEY, 1L);
+        new WeComConnectorFactory(pipeline, registry, mock(WeChatApiClient.class)).create(robot).start();
+    }
+
     private WeChatCallbackController controller(WeChatReplayGuard replayGuard) {
         Clock clock = Clock.fixed(Instant.ofEpochSecond(Long.parseLong(TIMESTAMP)), ZoneOffset.UTC);
         return new WeChatCallbackController(registry, replayGuard, properties, clock);
@@ -229,7 +278,7 @@ class WeChatCallbackControllerTest {
             APP_ID, "secret", TOKEN, "agent-x", ChannelAccessConstants.SESSION_MODE_CONTINUOUS,
             callbackMode, encodingAesKey, 1L);
         WeChatChannelConnector connector = new WeChatChannelConnector(robot, pipeline, registry,
-            mock(WeChatAccessTokenClient.class), mock(WeChatCustomerMessageSender.class));
+            mock(WeChatApiClient.class), mock(WeChatCustomerMessageSender.class));
         registry.register(APP_ID, connector);
     }
 

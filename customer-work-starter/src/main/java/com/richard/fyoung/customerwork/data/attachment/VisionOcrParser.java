@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.data.attachment;
 
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -18,6 +19,11 @@ public class VisionOcrParser implements AttachmentParser {
 
     public VisionOcrParser(VisionOcrService visionOcrService) {
         this.visionOcrService = visionOcrService;
+    }
+
+    /** 该扩展名是否按图片识别（大小写不敏感，空值为否）。 */
+    public static boolean isImage(String ext) {
+        return ext != null && SUPPORTED.contains(ext.toLowerCase(Locale.ROOT));
     }
 
     @Override

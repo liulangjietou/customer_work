@@ -2,15 +2,20 @@ package com.richard.fyoung.customerchannel.access;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.richard.fyoung.customerchannel.access.model.ChannelImage;
+import com.richard.fyoung.customerchannel.access.model.ChannelInboundMessage;
 import com.richard.fyoung.customerchannel.access.model.ChannelRobot;
 import com.richard.fyoung.customerchannel.access.support.WebClients;
 import com.richard.fyoung.customerwork.core.constant.OpenApiProtocol;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.util.StringUtils;
+import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
@@ -149,18 +154,37 @@ public class AdminOpenApiClient {
      */
     public String chat(String agentCode, String sessionId, String message,
                        String channelType, String appKey, String externalUserId, int timeoutSeconds) {
-        StringBuilder answer = new StringBuilder();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessionId", sessionId);
         body.put("message", message);
         body.put("channelType", channelType);
         body.put("appKey", appKey);
         body.put("externalUserId", externalUserId);
-        webClient.post()
+        return aggregateReply(webClient.post()
             .uri(ChannelAccessConstants.PATH_AGENT_CHAT, agentCode)
             .contentType(MediaType.APPLICATION_JSON)
-            .accept(MediaType.TEXT_EVENT_STREAM)
-            .bodyValue(body)
+            .bodyValue(body), timeoutSeconds);
+    }
+
+    /** 带一张图片发起一轮对话：图片由后台识别后与文字一起交给智能体，回复聚合方式与文本对话相同。 */
+    public String chatWithImage(ChannelInboundMessage message, String sessionId, ChannelImage image,
+                                int timeoutSeconds) {
+        MultipartBodyBuilder body = new MultipartBodyBuilder();
+        body.part("sessionId", sessionId);
+        body.part("message", message.getContent() == null ? "" : message.getContent());
+        body.part("channelType", message.getChannelType());
+        body.part("appKey", message.getAppKey());
+        body.part("externalUserId", message.getExternalUserId());
+        body.part("file", new ByteArrayResource(image.data())).filename(image.fileName());
+        return aggregateReply(webClient.post()
+            .uri(ChannelAccessConstants.PATH_AGENT_IMAGE_CHAT, message.getAgentCode())
+            .contentType(MediaType.MULTIPART_FORM_DATA)
+            .body(BodyInserters.fromMultipartData(body.build())), timeoutSeconds);
+    }
+
+    private String aggregateReply(WebClient.RequestHeadersSpec<?> request, int timeoutSeconds) {
+        StringBuilder answer = new StringBuilder();
+        request.accept(MediaType.TEXT_EVENT_STREAM)
             .retrieve()
             .bodyToFlux(SSE_TYPE)
             .takeUntil(this::isTerminal)

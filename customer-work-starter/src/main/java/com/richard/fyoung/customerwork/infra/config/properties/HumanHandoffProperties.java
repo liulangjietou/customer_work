@@ -11,7 +11,7 @@ import java.util.Map;
  * 历史三态人机切换配置（仅兼容旧配置绑定）。
  *
  * <p>P1-03 起生产统一读取 {@code customer-work.ticket.*}。保留字段只为旧配置平滑升级，运行时不再
- * 注册 HandoffStore/HandoffSlaScheduler。</p>
+ * 注册 HandoffStore，超时阈值也不再生效。</p>
  */
 @Data
 public class HumanHandoffProperties {

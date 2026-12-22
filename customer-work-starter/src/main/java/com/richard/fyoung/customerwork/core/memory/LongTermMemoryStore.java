@@ -53,6 +53,15 @@ public interface LongTermMemoryStore {
         throw new UnsupportedOperationException("long-term memory erasure is not supported");
     }
 
+    /**
+     * 隐私治理链路删除分区内的一条记忆（内容完全一致）。与 {@link #erase} 同约定：失败必须抛出。
+     *
+     * @return 是否确有内容被删除
+     */
+    default boolean eraseFact(String scopeId, String fact) {
+        throw new UnsupportedOperationException("long-term memory fact erasure is not supported");
+    }
+
     /** 指定分区已存储的记忆条数（便于观测 / 测试）。 */
     int size(String scopeId);
 }

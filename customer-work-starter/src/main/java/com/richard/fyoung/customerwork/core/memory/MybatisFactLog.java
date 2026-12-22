@@ -89,6 +89,14 @@ public class MybatisFactLog implements FactLog {
             .eq(FactLogDO::getScopeId, scopeId == null ? "default" : scopeId));
     }
 
+    @Override
+    public boolean eraseFact(String scopeId, String fact) {
+        if (fact == null || fact.isBlank()) {
+            return false;
+        }
+        return mapper.deleteByFact(scopeId == null ? "default" : scopeId, fact.trim()) > 0;
+    }
+
     /** 取最近 readLimit 条并反转为写入顺序；失败退化为空列表（读不到事实不该打断调用方）。 */
     private List<FactLogDO> selectInWriteOrder(String scopeId) {
         try {

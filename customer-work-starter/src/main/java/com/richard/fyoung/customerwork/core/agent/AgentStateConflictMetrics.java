@@ -57,8 +57,7 @@ public class AgentStateConflictMetrics {
      * 进程内唯一实例。
      *
      * <p>{@link AgentResourceCloser} 是静态工具类且被 admin（不走 starter 自动装配）复用，
-     * 无法注入。同形状的先例是框架自己的 {@code AgentBase.addSystemHook}，
-     * 见 {@link GlobalHookRegistry}。</p>
+     * 无法注入。同形状的先例是框架自己的 {@code AgentBase.addSystemHook}。</p>
      */
     private static volatile AgentStateConflictMetrics instance;
 

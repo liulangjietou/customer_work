@@ -1,0 +1,56 @@
+# 告警规则行为测试，运行方式见 ../../README.md。只断言是否触发与触发对象，不比对文案。
+rule_files:
+  - ../rules/customerwork-alerts.yml
+evaluation_interval: 1m
+tests:
+  # 计数器第一次出现就是 1：必须告警；之后不再增长则恢复。
+  - interval: 1m
+    input_series:
+      - series: 'customerwork_selfcorrection_unverified_claim_total{job="app",stage="text"}'
+        values: '_x10 1x60'
+      - series: 'customerwork_quota_degrade_total{job="app"}'
+        values: '_x10 1x60'
+      - series: 'customerwork_mcp_contract_drift_total{job="admin",severity="BREAKING"}'
+        values: '_x10 1x100'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkUnverifiedMoneyClaim"}', value: 1 }
+          - { labels: '{alertname="CustomerWorkQuotaDegrade"}', value: 1 }
+          - { labels: '{alertname="CustomerWorkMcpContractBreaking"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 40m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkMcpContractBreaking"}', value: 1 }
+  # 突增类：缓慢增长不告警，超过阈值才告警。
+  - interval: 1m
+    input_series:
+      - series: 'customerwork_agent_state_conflicts_total{job="quiet",owner="a"}'
+        values: '0+0.2x30'
+      - series: 'customerwork_agent_state_conflicts_total{job="busy",owner="a"}'
+        values: '0+2x30'
+      - series: 'customerwork_agent_iters_exhausted_total{job="quiet"}'
+        values: '0+0.5x30'
+      - series: 'customerwork_agent_iters_exhausted_total{job="busy"}'
+        values: '0+3x30'
+    promql_expr_test:
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkAgentStateConflicts", job="busy"}', value: 1 }
+          - { labels: '{alertname="CustomerWorkAgentItersExhaustedSurge", job="busy"}', value: 1 }
+  # 专家失败率：一半失败要告警；调用次数太少不告警。
+  - interval: 1m
+    input_series:
+      - series: 'customerwork_mas_expert_seconds_count{job="app",expert="order",outcome="success"}'
+        values: '0+1x30'
+      - series: 'customerwork_mas_expert_seconds_count{job="app",expert="order",outcome="timeout"}'
+        values: '0+1x30'
+      - series: 'customerwork_mas_expert_seconds_count{job="app",expert="rare",outcome="timeout"}'
+        values: '0+0.2x30'
+    promql_expr_test:
+      - expr: count by (alertname, expert) (ALERTS{alertstate="firing"})
+        eval_time: 25m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkExpertFailureRateHigh", expert="order"}', value: 1 }

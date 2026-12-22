@@ -4,6 +4,8 @@ import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties;
@@ -43,12 +45,21 @@ class PermissionConfigTest {
         HarnessProperties.Permission p = props.getHarness().getPermission();
         p.setEnabled(true);
         p.setMode("explore");
+        p.setAskTools(List.of("submitRefund", "transferToHuman"));
 
         PermissionContextState state = config.permissionContextState(props);
 
         assertEquals(PermissionMode.EXPLORE, state.getMode());
-        // 默认 askTools 含退款 / 转人工
         assertTrue(state.getAskRules().containsKey("submitRefund"), "应为受控工具生成 ask 规则");
         assertTrue(state.getAskRules().containsKey("transferToHuman"));
+    }
+
+    /** 没有确认界面的入口开了 ASK，工具永远不执行；只开权限系统不应连带改变退款与转人工。 */
+    @Test
+    void askTools_shouldBeEmptyByDefault() {
+        CustomerWorkProperties props = new CustomerWorkProperties();
+        props.getHarness().getPermission().setEnabled(true);
+
+        assertTrue(config.permissionContextState(props).getAskRules().isEmpty());
     }
 }
