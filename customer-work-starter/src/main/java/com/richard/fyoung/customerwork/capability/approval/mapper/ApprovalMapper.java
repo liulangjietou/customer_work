@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.richard.fyoung.customerwork.capability.approval.entity.ApprovalRequestDO;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 /**
  * 审批工单 Mapper（由 {@code CustomerWorkPersistenceConfig} 的 {@code @MapperScan} 扫描绑定，不加 {@code @Mapper}）。
  *
@@ -28,4 +30,10 @@ public interface ApprovalMapper extends BaseMapper<ApprovalRequestDO> {
                           @Param("failureReason") String failureReason);
 
     int recoverStuckExecutions(@Param("startedBeforeMs") long startedBeforeMs);
+
+    /** 条件更新保证多副本下同一审批单只有一个执行者发出超时提醒。 */
+    int claimReminder(@Param("id") String id, @Param("remindedAtMs") long remindedAtMs);
+
+    /** 仍有待审批或待执行单据的租户，供没有请求身份的巡检逐租户恢复上下文。 */
+    List<String> selectActiveTenants();
 }

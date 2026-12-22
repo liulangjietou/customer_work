@@ -45,6 +45,16 @@
   会话永久不可用。`harness.permission.ask-tools` 默认改为空，生产门禁拒绝非空配置（退款由审批单兜底，不靠框架暂停）；
   ② **存量会话靠 `PendingConfirmationReleaseMiddleware` 自愈**：普通消息进来而会话仍有待确认工具调用时，按拒绝收尾后重跑本轮；
   携带确认结果的调用（AG-UI 审批）原样放行，任何情况下都不替用户同意。
+- 2026-12-22 售后处理台（客服端用掉 **V31**、下一版本从 **V32** 核对；Admin 用掉 **V115**、下一版本从 **V116** 核对）：
+  全模块 BUILD SUCCESS，starter 2397/6 skip、app-server 310、customer-channel 82、admin 2308/1 skip、gateway 1，
+  **合计 5098**（排除 `RedisSessionPersistenceTest`；全量跑出 5097 之后又补 1 条跨租户审批用例，该条只跑过定向）。四条经验：
+  ① **审批、售后工单、发票三处的状态要在同一事务回写**：审批结论经 `ApprovalDecisionListener#onDecided` 写回 `cw_refund`，
+  回写失败整体回滚、由操作员重试；打款完成后的 `onExecuted` 只记日志，钱已经付出就不能再改执行结果。
+  带审批单的退款只能走审批接口，直接处理返回状态冲突；
+  ② **审批存储必须显式带租户读写**（`MybatisApprovalStore#scoped`）：未启用租户插件的部署里只靠插件隔离，
+  凭审批单号就能读到、决策其他租户的审批。这条由变异测试发现用例缺口后补上；
+  ③ **定时巡检没有请求上下文**：`ApprovalTimeoutScheduler` 先跨租户找出有待办的租户，再逐个还原上下文处理；
+  ④ 待办提醒经 WS 只到本副本的坐席，后台页面靠 30 秒轮询兜底，不要把 WS 当成可靠通知。
 
 - 2026-11-27 工具级耗时逐工具计时（无迁移）：只跑了 starter 模块，BUILD SUCCESS，**starter 2261/135 skip**
   （本机未起 MySQL，跳过数偏高属预期，见下文 MySQL 说明；其它模块未重跑）。本批次自身加 starter **+8**

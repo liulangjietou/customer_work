@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.tool.backend;
 
+import com.richard.fyoung.customerwork.capability.aftersales.PendingWork;
+import com.richard.fyoung.customerwork.capability.aftersales.PendingWorkPublisher;
 import com.richard.fyoung.customerwork.data.order.OrderStatuses;
 import com.richard.fyoung.customerwork.safety.security.AgentInvocationIdentity;
 import com.richard.fyoung.customerwork.safety.subjectquota.QuotaSubjectType;
@@ -11,13 +13,25 @@ import com.richard.fyoung.customerwork.tool.backend.mapper.InvoiceRequestMapper;
 import com.richard.fyoung.customerwork.tool.backend.mapper.OrderMapper;
 import com.richard.fyoung.customerwork.tool.backend.mapper.RefundMapper;
 import java.math.BigDecimal;
+import java.util.Locale;
 import java.util.NoSuchElementException;
+import java.util.UUID;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
+
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.APPROVED;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.COMPLETED;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.DENIED;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.INVOICE_ISSUED;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.INVOICE_REJECTED;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.PENDING;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.TYPE_EXCHANGE;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.TYPE_REFUND;
+import static com.richard.fyoung.customerwork.capability.aftersales.AfterSalesStatuses.TYPE_RETURN;
 
 /**
  * 真实订单的售后查询与申请：只允许已认证用户访问本租户自己的订单。
@@ -29,12 +43,8 @@ import reactor.core.publisher.Mono;
 public class MybatisAfterSalesBackend implements AfterSalesBackend {
 
     private static final Logger log = LoggerFactory.getLogger(MybatisAfterSalesBackend.class);
-    private static final String TYPE_REFUND = "REFUND";
-    private static final String TYPE_RETURN = "RETURN";
-    private static final String TYPE_EXCHANGE = "EXCHANGE";
-    private static final String STATUS_PENDING = "PENDING";
-    private static final String STATUS_APPROVED = "APPROVED";
-    private static final String STATUS_DENIED = "DENIED";
+    /** 单号随机后缀位数：同一毫秒内的并发申请（退款与退货前缀相同）不能撞主键。 */
+    private static final int REFUND_NO_SUFFIX_LENGTH = 6;
     private static final String TRUE_FLAG = "true";
     private static final String CODE_ELIGIBILITY = "AFTERSALES-BACKEND-ELIGIBILITY-FAIL";
     private static final String CODE_REFUND = "AFTERSALES-BACKEND-REFUND-FAIL";
@@ -47,9 +57,17 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     private final RefundMapper refundMapper;
     private final InvoiceRequestMapper invoiceRequestMapper;
     private final OrderMapper orderMapper;
+    /** 可为 null：不发待办提醒。 */
+    private final PendingWorkPublisher pendingWorkPublisher;
 
     public MybatisAfterSalesBackend(RefundMapper refundMapper, InvoiceRequestMapper invoiceRequestMapper,
                                     OrderMapper orderMapper) {
+        this(refundMapper, invoiceRequestMapper, orderMapper, null);
+    }
+
+    public MybatisAfterSalesBackend(RefundMapper refundMapper, InvoiceRequestMapper invoiceRequestMapper,
+                                    OrderMapper orderMapper, PendingWorkPublisher pendingWorkPublisher) {
+        this.pendingWorkPublisher = pendingWorkPublisher;
         this.refundMapper = refundMapper;
         this.invoiceRequestMapper = invoiceRequestMapper;
         this.orderMapper = orderMapper;
@@ -74,31 +92,70 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     /** 为真实自有订单创建待人工复核的退款申请，不执行支付。 */
     @Override
     public Mono<String> submitRefund(String orderId, String amount, String reason) {
+        return submitRefundApplication(orderId, amount, reason).map(RefundSubmission::message);
+    }
+
+    /** 退款待办由审批单发出提醒，这里不重复提醒。 */
+    @Override
+    public Mono<RefundSubmission> submitRefundApplication(String orderId, String amount, String reason) {
         return execute(orderId, CODE_REFUND, identity -> {
             RefundDO record = insertRefund(identity, orderId, TYPE_REFUND, toDecimal(amount), reason, null);
             String recordedAmount = record.getAmount() == null ? "未确认" : record.getAmount().toPlainString() + " 元";
-            return "已生成退款工单 " + record.getRefundNo() + "：订单=" + orderId
-                + "，金额=" + recordedAmount + "，原因=" + reason + "。当前状态：待人工复核。";
+            return new RefundSubmission(record.getRefundNo(), "已生成退款工单 " + record.getRefundNo() + "：订单=" + orderId
+                + "，金额=" + recordedAmount + "，原因=" + reason + "。当前状态：待人工复核。");
         });
     }
 
-    /** 读取自有订单的真实审批状态；审核通过不等于资金到账。 */
+    /** 读取自有订单各类售后申请的最近一笔状态；审核通过不等于资金到账。 */
     @Override
     public Mono<String> queryRefundProgress(String orderId) {
         return execute(orderId, CODE_PROGRESS, identity -> {
             requireOwnedOrder(identity, orderId);
-            String status = refundMapper.queryLatestRefundStatus(
-                TenantContext.require(), identity.subjectId(), orderId, TYPE_REFUND);
-            if (status == null) {
-                return "未查询到订单 " + orderId + " 的退款记录。";
+            String refund = latestStatus(identity, orderId, TYPE_REFUND);
+            StringBuilder reply = new StringBuilder(refund == null
+                ? "未查询到订单 " + orderId + " 的退款记录。"
+                : "订单 " + orderId + " 的退款进度：" + describe(refund,
+                    "审核通过，到账情况尚未确认。", "已处理完成，款项已付出，到账时间以支付渠道为准。"));
+            String returned = latestStatus(identity, orderId, TYPE_RETURN);
+            if (returned != null) {
+                reply.append("退货申请：").append(describe(returned, "审核通过，等待退回商品验收。", "已处理完成。"));
             }
-            return "订单 " + orderId + " 的退款进度：" + switch (status) {
-                case STATUS_PENDING -> "待人工复核。";
-                case STATUS_APPROVED -> "审核通过，到账情况尚未确认。";
-                case STATUS_DENIED -> "审核未通过。";
-                default -> "当前状态为 " + status + "。";
-            };
+            String exchanged = latestStatus(identity, orderId, TYPE_EXCHANGE);
+            if (exchanged != null) {
+                reply.append("换货申请：").append(describe(exchanged, "审核通过，等待安排换货。", "已处理完成。"));
+            }
+            String invoice = invoiceRequestMapper.queryLatestStatus(
+                TenantContext.require(), identity.subjectId(), orderId);
+            if (invoice != null) {
+                reply.append("发票申请：").append(switch (invoice) {
+                    case PENDING -> "待处理。";
+                    case INVOICE_ISSUED -> "已开具。";
+                    case INVOICE_REJECTED -> "未通过，可联系人工客服了解原因。";
+                    default -> "当前状态为 " + invoice + "。";
+                });
+            }
+            return reply.toString();
         });
+    }
+
+    private String latestStatus(AgentInvocationIdentity identity, String orderId, String type) {
+        return refundMapper.queryLatestRefundStatus(TenantContext.require(), identity.subjectId(), orderId, type);
+    }
+
+    private static String describe(String status, String approved, String completed) {
+        return switch (status) {
+            case PENDING -> "待人工复核。";
+            case APPROVED -> approved;
+            case COMPLETED -> completed;
+            case DENIED -> "审核未通过。";
+            default -> "当前状态为 " + status + "。";
+        };
+    }
+
+    private void notifyPending(PendingWork.Kind kind, String referenceNo, String orderId, long createdAtMs) {
+        if (pendingWorkPublisher != null) {
+            pendingWorkPublisher.pending(new PendingWork(kind, referenceNo, orderId, createdAtMs));
+        }
     }
 
     /** 只创建自有订单的退货申请，不承诺寄回期限或通知已经发送。 */
@@ -106,6 +163,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     public Mono<String> submitReturn(String orderId, String reason) {
         return execute(orderId, CODE_RETURN, identity -> {
             RefundDO record = insertRefund(identity, orderId, TYPE_RETURN, null, reason, null);
+            notifyPending(PendingWork.Kind.RETURN, record.getRefundNo(), orderId, record.getCreatedAtMs());
             return "已生成退货工单 " + record.getRefundNo() + "：订单=" + orderId
                 + "，原因=" + reason + "。当前状态：待人工复核。";
         });
@@ -116,6 +174,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     public Mono<String> submitExchange(String orderId, String reason, String newSpec) {
         return execute(orderId, CODE_EXCHANGE, identity -> {
             RefundDO record = insertRefund(identity, orderId, TYPE_EXCHANGE, null, reason, newSpec);
+            notifyPending(PendingWork.Kind.EXCHANGE, record.getRefundNo(), orderId, record.getCreatedAtMs());
             return "已生成换货工单 " + record.getRefundNo() + "：订单=" + orderId
                 + "，申请换为「" + newSpec + "」，原因=" + reason + "。当前状态：待人工复核。";
         });
@@ -139,11 +198,12 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
             record.setTenantId(TenantContext.require());
             record.setOrderId(orderId);
             record.setInvoiceTitle(invoiceTitle);
-            record.setStatus(STATUS_PENDING);
+            record.setStatus(PENDING);
             record.setCreatedAtMs(System.currentTimeMillis());
             if (invoiceRequestMapper.insertForOwner(record, identity.subjectId()) != 1) {
                 throw orderUnavailable();
             }
+            notifyPending(PendingWork.Kind.INVOICE, String.valueOf(record.getId()), orderId, record.getCreatedAtMs());
             return "已受理订单 " + orderId + " 的发票申请，抬头=「" + invoiceTitle + "」。当前状态：待处理。";
         });
     }
@@ -152,7 +212,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
      * 七个公共入口共用的身份边界：调用时捕获，订阅时使用，不读取订阅线程可能残留的其他身份。
      * USER 以外的主体缺少订单用户授权事实；不能把 API Key 指纹或后台用户 ID 当作订单用户。
      */
-    private Mono<String> execute(String orderId, String errorCode, Function<AgentInvocationIdentity, String> action) {
+    private <T> Mono<T> execute(String orderId, String errorCode, Function<AgentInvocationIdentity, T> action) {
         AgentInvocationIdentity identity = AgentInvocationIdentity.capture();
         return Mono.fromSupplier(() -> {
             if (identity == null || !identity.authenticated() || identity.subjectType() != QuotaSubjectType.USER
@@ -179,10 +239,11 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
                                   BigDecimal amount, String reason, String newSpec) {
         RefundDO record = new RefundDO();
         record.setTenantId(TenantContext.require());
-        record.setRefundNo(type.substring(0, 2) + System.currentTimeMillis());
+        record.setRefundNo(type.substring(0, 2) + System.currentTimeMillis()
+            + UUID.randomUUID().toString().substring(0, REFUND_NO_SUFFIX_LENGTH).toUpperCase(Locale.ROOT));
         record.setOrderId(orderId);
         record.setType(type);
-        record.setStatus(STATUS_PENDING);
+        record.setStatus(PENDING);
         record.setAmount(amount);
         record.setReason(reason);
         record.setNewSpec(newSpec);

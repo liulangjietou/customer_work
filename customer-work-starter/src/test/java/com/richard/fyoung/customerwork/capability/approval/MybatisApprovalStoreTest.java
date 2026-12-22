@@ -3,6 +3,7 @@ package com.richard.fyoung.customerwork.capability.approval;
 import com.richard.fyoung.customerwork.capability.approval.mapper.ApprovalMapper;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.core.support.MybatisTestSupport;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +41,7 @@ class MybatisApprovalStoreTest {
     @BeforeEach
     void setUp() {
         assumeTrue(reachable(HOST, PORT), "MySQL 不可达（" + HOST + ":" + PORT + "），跳过该测试");
+        TenantContext.set(TenantContext.DEFAULT);
 
         ds = MybatisTestSupport.mysqlDataSource("test-approval-pool");
         MybatisTestSupport.ensureSchema(ds);
@@ -49,6 +51,7 @@ class MybatisApprovalStoreTest {
 
     @AfterEach
     void tearDown() {
+        TenantContext.clear();
         if (ds != null) {
             ds.close();
         }

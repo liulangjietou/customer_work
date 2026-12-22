@@ -17,6 +17,9 @@ import lombok.Data;
 @TableName("cw_approval")
 public class ApprovalRequestDO {
 
+    /** 归属租户；显式写入，与售后工单取同一来源，不依赖租户插件或数据库默认值。 */
+    private String tenantId;
+
     /** 审批单号（应用赋值，非自增）。 */
     @TableId(value = "id", type = IdType.INPUT)
     private String id;
@@ -59,4 +62,7 @@ public class ApprovalRequestDO {
 
     /** 下游执行尝试次数。 */
     private int executionAttempts;
+
+    /** 关联售后工单号。 */
+    private String refundNo;
 }

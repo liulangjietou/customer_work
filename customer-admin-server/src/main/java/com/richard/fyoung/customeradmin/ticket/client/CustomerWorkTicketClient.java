@@ -222,10 +222,15 @@ public class CustomerWorkTicketClient {
      * 一处防御，全部调用点复用，避免每个方法各写一遍 try-catch。
      */
     private <T> T execute(Supplier<T> call) {
+        return execute(call, ResultCode.TICKET_STATE_CONFLICT);
+    }
+
+    /** 同包的坐席客户端共用；{@code conflict} 为 409 对应的业务错误码。 */
+    static <T> T execute(Supplier<T> call, ResultCode conflict) {
         try {
             return call.get();
         } catch (RestClientResponseException e) {
-            throw translate(e);
+            throw translate(e, conflict);
         } catch (ResourceAccessException e) {
             // 连接被拒 / 读取超时等 IO 层失败（RestClient 把 IOException 包成 ResourceAccessException）
             log.error("customer-work request io failed, code={}", CLIENT_IO_FAIL, e);
@@ -233,10 +238,10 @@ public class CustomerWorkTicketClient {
         }
     }
 
-    private BizException translate(RestClientResponseException e) {
+    private static BizException translate(RestClientResponseException e, ResultCode conflict) {
         int status = e.getStatusCode().value();
         if (status == HTTP_CONFLICT) {
-            return new BizException(ResultCode.TICKET_STATE_CONFLICT);
+            return new BizException(conflict);
         }
         if (status == HTTP_NOT_FOUND) {
             return new BizException(ResultCode.RESOURCE_NOT_FOUND);

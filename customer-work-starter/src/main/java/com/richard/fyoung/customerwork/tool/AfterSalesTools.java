@@ -78,15 +78,16 @@ public class AfterSalesTools {
         // 后端 Mono 可能切换线程；登记审批时必须恢复工具入口的主体和租户。
         AgentInvocationIdentity identity = AgentInvocationIdentity.capture();
         String tenantId = approvalService == null ? null : TenantContext.require();
-        return backend.submitRefund(orderId, amount, reason)
-            .map(result -> {
+        return backend.submitRefundApplication(orderId, amount, reason)
+            .map(submission -> {
                 if (approvalService == null) {
-                    return result;
+                    return submission.message();
                 }
                 ApprovalRequest req = AgentInvocationIdentityContext.callWith(identity,
                     () -> TenantContext.callWith(tenantId, () -> approvalService.submit(
-                        ApprovalType.REFUND, requireSessionId(), orderId, amount, reason)));
-                return result + "（审批单号 " + req.getId() + "，需人工坐席放行后执行打款）";
+                        ApprovalType.REFUND, requireSessionId(), orderId, amount, reason,
+                        submission.refundNo())));
+                return submission.message() + "（审批单号 " + req.getId() + "，需人工坐席放行后执行打款）";
             });
     }
 
@@ -97,7 +98,7 @@ public class AfterSalesTools {
         return sessionId;
     }
 
-    @Tool(description = "查询订单已有退款申请的审批状态。审核通过不等于支付执行或资金到账，不承诺到账时间。")
+    @Tool(description = "查询订单已有退款、退货、换货与发票申请的处理状态。审核通过不等于资金到账，不承诺到账时间。")
     public Mono<String> queryRefundProgress(
             @ToolParam(name = "orderId", description = "订单号")
             String orderId,

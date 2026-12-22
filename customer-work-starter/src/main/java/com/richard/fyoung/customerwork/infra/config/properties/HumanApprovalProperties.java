@@ -16,6 +16,8 @@ public class HumanApprovalProperties {
     private List<String> guardedTools = new ArrayList<>(List.of("submitRefund"));
     /** 审批超时（秒）：PENDING 超过该时间未决策则自动超时处理；<=0 禁用。 */
     private long timeoutSeconds = 0;
+    /** 新待办与超时提醒的接收方标识（按所配通知通道的语义解释，如群标识）；留空只在后台页面提示。 */
+    private String notifyTarget = "";
     /** 超时动作：escalate（升级转人工）| deny（自动拒绝）。 */
     private String timeoutAction = "escalate";
     /** 审批存储模式：memory（进程内，默认）| jdbc（数据库持久化）。 */

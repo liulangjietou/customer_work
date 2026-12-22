@@ -128,7 +128,9 @@ class SharedConstantAlignmentTest {
         // 微信消息类型 / 钉钉消息类型，两个平台各自的协议值
         "text",
         // WS 对话帧类型 / 智能体的基础对话能力码
-        "chat");
+        "chat",
+        // 售后工单的处理完成态 / 后台操作审计的执行完成态，两张表各自的状态机
+        "COMPLETED");
 
     @Test
     @DisplayName("已收敛的字面量不得在别处重新声明")

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -20,6 +21,8 @@ import java.util.stream.Collectors;
 public class InMemoryApprovalStore implements ApprovalStore {
 
     private final ConcurrentHashMap<String, TenantApprovals> storesByTenant = new ConcurrentHashMap<>();
+    /** 已发过超时提醒的审批单（单号全局唯一，无需再按租户分区）。 */
+    private final Set<String> remindedIds = ConcurrentHashMap.newKeySet();
 
     @Override
     public void save(ApprovalRequest request) {
@@ -135,8 +138,15 @@ public class InMemoryApprovalStore implements ApprovalStore {
             ignored -> new TenantApprovals(tenantId, new ConcurrentHashMap<>())).requests();
     }
 
+    @Override
+    public boolean claimReminder(String id, long remindedAtMs) {
+        ApprovalRequest request = currentStore().get(id);
+        return request != null && request.getStatus() == ApprovalStatus.PENDING && remindedIds.add(id);
+    }
+
     /** 仅供同领域定时器恢复已经建立的租户分区，不对外暴露全局审批读取。 */
-    List<String> tenantIds() {
+    @Override
+    public List<String> activeTenants() {
         return storesByTenant.values().stream().map(TenantApprovals::tenantId).toList();
     }
 

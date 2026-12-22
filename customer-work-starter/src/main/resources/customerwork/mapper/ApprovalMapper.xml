@@ -6,10 +6,10 @@
     <insert id="upsert" parameterType="com.richard.fyoung.customerwork.capability.approval.entity.ApprovalRequestDO">
         INSERT INTO cw_approval (id, type, session_id, order_id, amount, reason, created_at_ms,
             status, operator, decision_note, decided_at_ms, execution_status, execution_failure_reason,
-            execution_attempts)
+            execution_attempts, refund_no, tenant_id)
         VALUES (#{id}, #{type}, #{sessionId}, #{orderId}, #{amount}, #{reason}, #{createdAtMs},
             #{status}, #{operator}, #{decisionNote}, #{decidedAtMs}, #{executionStatus},
-            #{executionFailureReason}, #{executionAttempts})
+            #{executionFailureReason}, #{executionAttempts}, #{refundNo}, #{tenantId})
         ON DUPLICATE KEY UPDATE
             status = VALUES(status),
             operator = VALUES(operator),
@@ -54,4 +54,15 @@
           AND CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(execution_failure_reason, ':', 2), ':', -1)
               AS UNSIGNED) &lt; #{startedBeforeMs}
     </update>
+
+    <update id="claimReminder">
+        UPDATE cw_approval SET reminded_at_ms = #{remindedAtMs}
+        WHERE id = #{id} AND status = 'PENDING' AND reminded_at_ms = 0
+    </update>
+
+    <select id="selectActiveTenants" resultType="java.lang.String">
+        SELECT DISTINCT tenant_id FROM cw_approval
+        WHERE status = 'PENDING'
+           OR (status = 'APPROVED' AND execution_status IN ('NOT_APPLICABLE', 'EXECUTING', 'EXECUTE_FAILED'))
+    </select>
 </mapper>

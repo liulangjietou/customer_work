@@ -20,7 +20,15 @@ public interface AfterSalesBackend {
     /** 发起退款（生产应只生成待人工确认工单，不直接打款）。 */
     Mono<String> submitRefund(String orderId, String amount, String reason);
 
-    /** 查询退款/退货进度。 */
+    /**
+     * 发起退款并给出工单号，使审批结论能够回写到该工单。
+     * 默认沿用 {@link #submitRefund}、不带工单号；会持久化工单的实现应覆盖本方法。
+     */
+    default Mono<RefundSubmission> submitRefundApplication(String orderId, String amount, String reason) {
+        return submitRefund(orderId, amount, reason).map(message -> new RefundSubmission(null, message));
+    }
+
+    /** 查询该订单退款、退货、换货与发票申请的处理进度。 */
     Mono<String> queryRefundProgress(String orderId);
 
     /** 提交退货申请（生成退货工单）。 */

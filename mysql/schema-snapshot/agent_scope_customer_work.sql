@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/customerwork/migration 的全部迁移
 --           （含 V2/V9 两个 Java 迁移）后逐表导出，自增当前值已抹除。
--- 对应版本：Flyway V30
+-- 对应版本：Flyway V31
 -- 真源：customer-work-starter/src/main/resources/db/customerwork/migration/
 --       + com.richard.fyoung.customerwork.infra.migration 下的 Java 迁移。
 --       改结构一律新增迁移，改本文件不会生效。
@@ -140,10 +140,13 @@ CREATE TABLE `cw_approval` (
   `execution_status` varchar(24) COLLATE utf8mb4_unicode_ci DEFAULT 'NOT_APPLICABLE' COMMENT '下游执行状态',
   `execution_failure_reason` text COLLATE utf8mb4_unicode_ci COMMENT '下游执行失败原因',
   `execution_attempts` int DEFAULT '0' COMMENT '下游执行尝试次数',
+  `refund_no` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '关联售后工单号（cw_refund.refund_no）',
+  `reminded_at_ms` bigint NOT NULL DEFAULT '0' COMMENT '超时提醒发出时间（0=未提醒）',
   PRIMARY KEY (`id`),
   KEY `idx_approval_status` (`status`),
   KEY `idx_approval_created` (`created_at_ms`),
-  KEY `idx_approval_tenant` (`tenant_id`)
+  KEY `idx_approval_tenant` (`tenant_id`),
+  KEY `idx_approval_refund` (`tenant_id`,`refund_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='人工审批工单（退款放行等资金动作）';
 
 -- ----------------------------------------------------------------------------
@@ -492,11 +495,16 @@ CREATE TABLE `cw_invoice_request` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '发票申请自增主键',
   `order_id` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '关联订单号',
   `invoice_title` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '发票抬头',
-  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING/ISSUED',
+  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING/ISSUED/REJECTED',
   `created_at_ms` bigint NOT NULL COMMENT '创建时间戳（毫秒）',
+  `invoice_no` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '发票号码（开具后登记）',
+  `operator` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '处理人',
+  `handle_note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '处理说明',
+  `handled_at_ms` bigint NOT NULL DEFAULT '0' COMMENT '处理时间戳（毫秒，0=未处理）',
   PRIMARY KEY (`id`),
   KEY `idx_invoice_order` (`order_id`,`created_at_ms`),
-  KEY `idx_invoice_request_tenant` (`tenant_id`)
+  KEY `idx_invoice_request_tenant` (`tenant_id`),
+  KEY `idx_invoice_desk` (`tenant_id`,`status`,`created_at_ms`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='发票申请（JDBC 后端演示表）';
 
 -- ----------------------------------------------------------------------------
@@ -845,14 +853,18 @@ CREATE TABLE `cw_refund` (
   `refund_no` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '售后工单号',
   `order_id` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '关联订单号',
   `type` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '类型：REFUND/RETURN/EXCHANGE',
-  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '状态：PENDING/APPROVED/DENIED',
+  `status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '状态：PENDING/APPROVED/DENIED/COMPLETED',
   `amount` decimal(10,2) DEFAULT NULL COMMENT '退款金额（退货/换货可空）',
   `reason` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '诉求原因',
   `new_spec` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '换货目标规格',
   `created_at_ms` bigint NOT NULL COMMENT '创建时间戳（毫秒）',
+  `operator` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '最近处理人',
+  `handle_note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '最近处理说明',
+  `handled_at_ms` bigint NOT NULL DEFAULT '0' COMMENT '最近处理时间戳（毫秒，0=未处理）',
   PRIMARY KEY (`refund_no`),
   KEY `idx_refund_order` (`order_id`,`created_at_ms`),
-  KEY `idx_refund_tenant` (`tenant_id`)
+  KEY `idx_refund_tenant` (`tenant_id`),
+  KEY `idx_refund_desk` (`tenant_id`,`status`,`created_at_ms`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='售后工单（JDBC 后端演示表）';
 
 -- ----------------------------------------------------------------------------

@@ -10,4 +10,21 @@
         WHERE o.tenant_id = #{record.tenantId}
           AND CAST(o.user_id AS BINARY) = CAST(#{userId} AS BINARY) AND o.order_id = #{record.orderId}
     </insert>
+
+    <select id="queryLatestStatus" resultType="java.lang.String">
+        SELECT i.status
+        FROM cw_invoice_request i
+        JOIN cw_order o ON o.tenant_id = i.tenant_id AND o.order_id = i.order_id
+        WHERE i.tenant_id = #{tenantId} AND o.tenant_id = #{tenantId}
+          AND CAST(o.user_id AS BINARY) = CAST(#{userId} AS BINARY) AND i.order_id = #{orderId}
+        ORDER BY i.created_at_ms DESC, i.id DESC
+        LIMIT 1
+    </select>
+
+    <update id="complete">
+        UPDATE cw_invoice_request
+        SET status = #{status}, invoice_no = #{invoiceNo}, operator = #{operator},
+            handle_note = #{note}, handled_at_ms = #{handledAtMs}
+        WHERE tenant_id = #{tenantId} AND id = #{id} AND status = 'PENDING'
+    </update>
 </mapper>

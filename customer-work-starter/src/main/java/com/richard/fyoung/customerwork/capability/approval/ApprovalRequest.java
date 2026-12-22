@@ -24,6 +24,8 @@ public class ApprovalRequest {
     private final String amount;
     private final String reason;
     private final long createdAtMs;
+    /** 关联的售后工单号；审批不是由售后工单产生（如表单直接收集）时为 null。 */
+    private final String refundNo;
 
     @Setter
     private volatile ApprovalStatus status = ApprovalStatus.PENDING;
@@ -37,6 +39,11 @@ public class ApprovalRequest {
 
     public ApprovalRequest(String id, ApprovalType type, String sessionId,
                            String orderId, String amount, String reason, long createdAtMs) {
+        this(id, type, sessionId, orderId, amount, reason, createdAtMs, null);
+    }
+
+    public ApprovalRequest(String id, ApprovalType type, String sessionId,
+                           String orderId, String amount, String reason, long createdAtMs, String refundNo) {
         this.id = id;
         this.type = type;
         this.sessionId = sessionId;
@@ -44,6 +51,7 @@ public class ApprovalRequest {
         this.amount = amount;
         this.reason = reason;
         this.createdAtMs = createdAtMs;
+        this.refundNo = refundNo;
     }
 
     /** 人工放行：仅 PENDING 可推进，否则 fast-fail 拒绝重复决策。 */
@@ -104,8 +112,9 @@ public class ApprovalRequest {
                                        String amount, String reason, long createdAtMs,
                                        ApprovalStatus status, String operator, String decisionNote, long decidedAtMs,
                                        ExecutionStatus executionStatus, String executionFailureReason,
-                                       int executionAttempts) {
-        ApprovalRequest req = new ApprovalRequest(id, type, sessionId, orderId, amount, reason, createdAtMs);
+                                       int executionAttempts, String refundNo) {
+        ApprovalRequest req = new ApprovalRequest(
+            id, type, sessionId, orderId, amount, reason, createdAtMs, refundNo);
         req.status = status;
         req.operator = operator;
         req.decisionNote = decisionNote;

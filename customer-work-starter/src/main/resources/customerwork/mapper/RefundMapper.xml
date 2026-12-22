@@ -24,4 +24,30 @@
         ORDER BY r.created_at_ms DESC, r.refund_no DESC
         LIMIT 1
     </select>
+
+    <!-- 审批单号决定坐席在哪里处理：有审批单的退款必须走审批，不能在售后单上直接改状态。 -->
+    <select id="pageForDesk" resultType="com.richard.fyoung.customerwork.tool.backend.entity.RefundDeskRow">
+        SELECT r.refund_no, r.order_id, r.type, r.status, r.amount, r.reason, r.new_spec, r.created_at_ms,
+               r.operator, r.handle_note, r.handled_at_ms, a.id AS approval_id
+        FROM cw_refund r
+        LEFT JOIN cw_approval a ON a.tenant_id = r.tenant_id AND a.refund_no = r.refund_no
+        WHERE r.tenant_id = #{tenantId}
+        <if test="type != null">AND r.type = #{type}</if>
+        <if test="status != null">AND r.status = #{status}</if>
+        <if test="orderId != null">AND r.order_id = #{orderId}</if>
+        ORDER BY r.created_at_ms DESC, r.refund_no DESC
+    </select>
+
+    <select id="countDirectPending" resultType="long">
+        SELECT COUNT(*)
+        FROM cw_refund r
+        LEFT JOIN cw_approval a ON a.tenant_id = r.tenant_id AND a.refund_no = r.refund_no
+        WHERE r.tenant_id = #{tenantId} AND r.status = 'PENDING' AND a.id IS NULL
+    </select>
+
+    <update id="transition">
+        UPDATE cw_refund
+        SET status = #{to}, operator = #{operator}, handle_note = #{note}, handled_at_ms = #{handledAtMs}
+        WHERE tenant_id = #{tenantId} AND refund_no = #{refundNo} AND status = #{from}
+    </update>
 </mapper>

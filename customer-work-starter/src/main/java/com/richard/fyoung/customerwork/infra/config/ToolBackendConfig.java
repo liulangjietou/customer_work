@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.infra.config;
 
+import com.richard.fyoung.customerwork.capability.aftersales.PendingWorkPublisher;
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
 import com.richard.fyoung.customerwork.tool.backend.AfterSalesBackend;
 import com.richard.fyoung.customerwork.tool.backend.ComplaintBackend;
@@ -27,6 +28,7 @@ import com.richard.fyoung.customerwork.tool.backend.mapper.MemberMapper;
 import com.richard.fyoung.customerwork.tool.backend.mapper.OrderMapper;
 import com.richard.fyoung.customerwork.tool.backend.mapper.ProductMapper;
 import com.richard.fyoung.customerwork.tool.backend.mapper.RefundMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -71,8 +73,10 @@ public class ToolBackendConfig {
     @ConditionalOnMissingBean(AfterSalesBackend.class)
     public AfterSalesBackend jdbcAfterSalesBackend(RefundMapper refundMapper,
                                                    InvoiceRequestMapper invoiceRequestMapper,
-                                                   OrderMapper orderMapper) {
-        return new MybatisAfterSalesBackend(refundMapper, invoiceRequestMapper, orderMapper);
+                                                   OrderMapper orderMapper,
+                                                   ObjectProvider<PendingWorkPublisher> pendingWorkPublisher) {
+        return new MybatisAfterSalesBackend(refundMapper, invoiceRequestMapper, orderMapper,
+            pendingWorkPublisher.getIfAvailable());
     }
 
     @Bean

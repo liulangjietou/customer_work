@@ -6,6 +6,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import com.richard.fyoung.customerwork.capability.aftersales.PendingWork;
+import com.richard.fyoung.customerwork.capability.aftersales.PendingWorkPublisher;
+import com.richard.fyoung.customerwork.core.common.PageResult;
+import com.richard.fyoung.customerwork.infra.transaction.CustomerWorkTransactionExecutor;
+
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -37,6 +42,9 @@ public class PendingApprovalService {
 
     private static final Logger log = LoggerFactory.getLogger(PendingApprovalService.class);
 
+    /** 由执行器自动完成（非人工登记）时的操作人标识。 */
+    public static final String SYSTEM_OPERATOR = "system";
+
     private static final String ID_PREFIX = "AP-";
     private static final long EXECUTION_LEASE_TIMEOUT_MS = 5 * 60 * 1000L;
 
@@ -45,6 +53,19 @@ public class PendingApprovalService {
     private final AtomicReference<ApprovalExecutionHandler> executionHandler =
         new AtomicReference<>(PendingApprovalService::missingExecutionHandler);
     private final AtomicReference<Consumer<ApprovalRequest>> onDeny = new AtomicReference<>(r -> { });
+    private final List<ApprovalDecisionListener> decisionListeners;
+    private final CustomerWorkTransactionExecutor transactions;
+    /** 可为 null：无 Spring 场景不发待办提醒。 */
+    private final PendingWorkPublisher pendingWorkPublisher;
+
+    /** 仅指定存储的构造（无 Spring 场景）。 */
+    public PendingApprovalService(ApprovalStore store) {
+        this(store, null, List.of(), CustomerWorkTransactionExecutor.DIRECT, null);
+    }
+
+    public PendingApprovalService(ApprovalStore store, ObjectProvider<ApprovalExecutionHandler> handlerProvider) {
+        this(store, handlerProvider.getIfAvailable(), List.of(), CustomerWorkTransactionExecutor.DIRECT, null);
+    }
 
     /**
      * Spring 注入构造：使用自动装配的 ApprovalStore Bean。
@@ -52,15 +73,24 @@ public class PendingApprovalService {
      * <p>必须标 {@code @Autowired}：本类同时存在无参构造，Spring 对「多构造器 + 存在无参 + 无
      * {@code @Autowired}」会回退到无参构造 → 永远用内存实现、审批单重启即丢。</p>
      */
-    public PendingApprovalService(ApprovalStore store) {
-        this.store = store;
-    }
-
     @Autowired
     public PendingApprovalService(ApprovalStore store,
-                                  ObjectProvider<ApprovalExecutionHandler> handlerProvider) {
+                                  ObjectProvider<ApprovalExecutionHandler> handlerProvider,
+                                  ObjectProvider<ApprovalDecisionListener> listenerProvider,
+                                  ObjectProvider<CustomerWorkTransactionExecutor> transactionProvider,
+                                  PendingWorkPublisher pendingWorkPublisher) {
+        this(store, handlerProvider.getIfAvailable(), listenerProvider.orderedStream().toList(),
+            transactionProvider.getIfAvailable(() -> CustomerWorkTransactionExecutor.DIRECT), pendingWorkPublisher);
+    }
+
+    private PendingApprovalService(ApprovalStore store, ApprovalExecutionHandler handler,
+                                   List<ApprovalDecisionListener> decisionListeners,
+                                   CustomerWorkTransactionExecutor transactions,
+                                   PendingWorkPublisher pendingWorkPublisher) {
         this.store = store;
-        ApprovalExecutionHandler handler = handlerProvider.getIfAvailable();
+        this.decisionListeners = decisionListeners;
+        this.transactions = transactions;
+        this.pendingWorkPublisher = pendingWorkPublisher;
         if (handler != null) {
             executionHandler.set(handler);
         }
@@ -68,17 +98,27 @@ public class PendingApprovalService {
 
     /** 无参构造（兼容旧测试与无 Spring 场景）：使用默认内存存储。 */
     public PendingApprovalService() {
-        this.store = new InMemoryApprovalStore();
+        this(new InMemoryApprovalStore());
     }
 
     /** 登记一张待审批单（PENDING）。 */
     public ApprovalRequest submit(ApprovalType type, String sessionId,
                                   String orderId, String amount, String reason) {
+        return submit(type, sessionId, orderId, amount, reason, null);
+    }
+
+    /** 登记一张由售后工单产生的待审批单，审批结论会回写到该工单。 */
+    public ApprovalRequest submit(ApprovalType type, String sessionId,
+                                  String orderId, String amount, String reason, String refundNo) {
         String id = ID_PREFIX + UUID.randomUUID();
         ApprovalRequest req = new ApprovalRequest(id, type, sessionId, orderId, amount, reason,
-            System.currentTimeMillis());
+            System.currentTimeMillis(), refundNo);
         store.save(req);
-        log.info("approval submitted: id={}, type={}, order={}, session={}", id, type, orderId, sessionId);
+        log.info("approval submitted: id={}, type={}, order={}, session={}, refundNo={}",
+            id, type, orderId, sessionId, refundNo);
+        if (pendingWorkPublisher != null) {
+            pendingWorkPublisher.pending(pendingWork(req));
+        }
         return req;
     }
 
@@ -96,15 +136,90 @@ public class PendingApprovalService {
         return store.find(id);
     }
 
+    /** 该售后工单对应的审批单；没有则说明工单不经审批、可直接处理。 */
+    public Optional<ApprovalRequest> findByRefundNo(String refundNo) {
+        return store.findByRefundNo(refundNo);
+    }
+
+    /** 按状态与订单号分页（均可为 null），新单在前。 */
+    public PageResult<ApprovalRequest> page(ApprovalStatus status, String orderId, int page, int size) {
+        return store.page(status, orderId, page, size);
+    }
+
     /** 人工放行：原子推进决策并取得执行租约后调用真实资金执行器。 */
     public ApprovalRequest approve(String id, String operator) {
-        require(id);
-        if (!store.decide(id, ApprovalStatus.APPROVED, operator, null, System.currentTimeMillis())) {
-            throw alreadyDecided(id);
-        }
+        return approve(id, operator, null);
+    }
+
+    /** 带审批意见的放行。 */
+    public ApprovalRequest approve(String id, String operator, String note) {
+        decide(id, ApprovalStatus.APPROVED, operator, note);
         log.info("approval approved: id={}, operator={}", id, operator);
         executeApproval(id, Integer.MAX_VALUE);
         return require(id);
+    }
+
+    /**
+     * 人工登记"款项已在线下付出"：未接入支付执行器，或执行器失败后由财务线下处理时使用。
+     *
+     * <p>与自动执行抢同一把执行租约，因此不会与正在进行的打款重叠，登记后巡检也不再重试；
+     * 已执行、执行中或未放行的单据会被拒绝。</p>
+     */
+    public ApprovalRequest confirmExecution(String id, String operator) {
+        ApprovalRequest current = require(id);
+        String fencingToken = UUID.randomUUID().toString();
+        if (!store.claimExecution(id, Integer.MAX_VALUE, System.currentTimeMillis(), fencingToken)
+            || !store.completeExecution(id, fencingToken, true, null)) {
+            throw new IllegalStateException("approval payout cannot be confirmed: id=" + id
+                + ", status=" + current.getStatus() + ", execution=" + current.getExecutionStatus());
+        }
+        log.info("approval payout confirmed manually: id={}, operator={}", id, operator);
+        ApprovalRequest executed = require(id);
+        notifyExecuted(executed, operator);
+        return executed;
+    }
+
+    /** 决策与业务单据回写在同一事务：任一失败则整体不生效，由操作员重试。 */
+    private ApprovalRequest decide(String id, ApprovalStatus target, String operator, String note) {
+        require(id);
+        return transactions.execute(() -> {
+            if (!store.decide(id, target, operator, note, System.currentTimeMillis())) {
+                throw alreadyDecided(id);
+            }
+            ApprovalRequest decided = require(id);
+            decisionListeners.forEach(listener -> listener.onDecided(decided));
+            return decided;
+        });
+    }
+
+    /** 钱已经付出，回写失败只记日志，不得改变执行结果。 */
+    private void notifyExecuted(ApprovalRequest request, String operator) {
+        for (ApprovalDecisionListener listener : decisionListeners) {
+            try {
+                listener.onExecuted(request, operator);
+            } catch (Exception e) {
+                log.error("approval executed callback failed, errorCode={}, id={}",
+                    "APPROVAL-EXECUTED-CALLBACK-FAIL", request.getId(), e);
+            }
+        }
+    }
+
+    /**
+     * 超时未审批的提醒：每张单只发一次（多副本并发时由存储的条件更新裁决）。
+     *
+     * @return 本次是否发出提醒
+     */
+    boolean remindOverdue(ApprovalRequest request) {
+        if (pendingWorkPublisher == null || !store.claimReminder(request.getId(), System.currentTimeMillis())) {
+            return false;
+        }
+        pendingWorkPublisher.overdue(pendingWork(request));
+        return true;
+    }
+
+    private static PendingWork pendingWork(ApprovalRequest request) {
+        return new PendingWork(PendingWork.Kind.REFUND_APPROVAL, request.getId(),
+            request.getOrderId(), request.getCreatedAtMs());
     }
 
     /**
@@ -132,6 +247,9 @@ public class PendingApprovalService {
             log.error("approval execution completion fenced, errorCode={}, id={}, token={}",
                 "APPROVAL-EXEC-FENCED", id, fencingToken);
             return false;
+        }
+        if (success) {
+            notifyExecuted(require(id), SYSTEM_OPERATOR);
         }
         return true;
     }
@@ -167,11 +285,7 @@ public class PendingApprovalService {
 
     /** 人工拒绝：推进状态并触发 onDeny 回调；回调失败不影响拒绝决策本身（仅告警）。 */
     public ApprovalRequest deny(String id, String operator, String note) {
-        require(id);
-        if (!store.decide(id, ApprovalStatus.DENIED, operator, note, System.currentTimeMillis())) {
-            throw alreadyDecided(id);
-        }
-        ApprovalRequest req = require(id);
+        ApprovalRequest req = decide(id, ApprovalStatus.DENIED, operator, note);
         log.info("approval denied: id={}, operator={}, note={}", id, operator, note);
         try {
             onDeny.get().accept(req);

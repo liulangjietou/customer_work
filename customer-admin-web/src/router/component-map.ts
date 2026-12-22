@@ -43,6 +43,7 @@ export const staticRouteComponents: Record<string, () => Promise<Component>> = {
   '/aiconfig/channel-robot': () => import('@/views/aiconfig/ChannelRobotManage.vue'),
   '/ticket/user-ticket': () => import('@/views/ticket/UserTicketManage.vue'),
   '/ticket/user-order': () => import('@/views/ticket/UserOrderManage.vue'),
+  '/ticket/after-sales': () => import('@/views/ticket/AfterSalesManage.vue'),
   '/project': () => import('@/views/project/ProjectManage.vue'),
   '/sql/datasource': () => import('@/views/sql/SqlDatasourceManage.vue'),
   '/sql/define': () => import('@/views/sql/SqlDefineManage.vue'),

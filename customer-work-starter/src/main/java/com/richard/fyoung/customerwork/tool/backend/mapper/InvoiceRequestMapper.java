@@ -14,4 +14,13 @@ public interface InvoiceRequestMapper extends BaseMapper<InvoiceRequestDO> {
 
     /** 校验同租户用户的订单归属后创建申请；订单不可访问时返回 0，并回填创建的主键。 */
     int insertForOwner(@Param("record") InvoiceRequestDO record, @Param("userId") String userId);
+
+    /** 查询认证用户自有订单的最近一笔发票申请状态，无记录返回 null。 */
+    String queryLatestStatus(@Param("tenantId") String tenantId, @Param("userId") String userId,
+                             @Param("orderId") String orderId);
+
+    /** 仅当申请仍待处理时登记处理结果；返回 0 表示不存在或已被他人处理。 */
+    int complete(@Param("tenantId") String tenantId, @Param("id") long id, @Param("status") String status,
+                 @Param("invoiceNo") String invoiceNo, @Param("operator") String operator,
+                 @Param("note") String note, @Param("handledAtMs") long handledAtMs);
 }
