@@ -23,6 +23,13 @@ public class KnowledgeProjectionAccessGuard {
         this.gatewayProvider = gatewayProvider;
     }
 
+    /** 只读场景的归属校验：不加锁，不存在、已删除或不属于当前租户一律按不存在处理。 */
+    public void requireActive(Long knowledgeBaseId) {
+        if (knowledgeBaseMapper.selectById(knowledgeBaseId) == null) {
+            throw new BizException(ResultCode.RESOURCE_NOT_FOUND, "知识库不存在: " + knowledgeBaseId);
+        }
+    }
+
     /** 在调用方 Admin 事务中首先锁 KB；后续才允许锁源及读取当前文档。 */
     public AiKnowledgeBase lockActive(Long knowledgeBaseId) {
         AiKnowledgeBase row = lockIncludingDeleted(knowledgeBaseId);

@@ -1,5 +1,8 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.projection;
 
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionResult;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionVO;
+import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.client.KnowledgeSearchClient;
@@ -262,9 +265,32 @@ class KnowledgeProjectionTransactionsIntegrationTest {
     })
     void projectionRequiresHistoricalAndCurrentPublicAccessAndValidRelationships(String change) {
         adminJdbc.update(change);
-        assertEquals(1, projections.project(777007L, 777070L));
+        assertEquals(new KnowledgeProjectionResult(1, 0, 0), projections.project(777007L, 777070L),
+            "写入了分片但客户一条都查不到，必须如实告诉运营");
         assertEquals("PRIVATE", customerJdbc.queryForObject(
             "SELECT acl_mode FROM cw_knowledge_chunk WHERE kb_version_id=777070", String.class));
+    }
+
+    @Test
+    void lastPublishedVersionServesAndRepublishingAnOlderOneRollsBack() {
+        projectBoth();
+        customerJdbc.update("UPDATE cw_knowledge_version SET synced_at_ms=1000 WHERE kb_version_id=777070");
+        customerJdbc.update("UPDATE cw_knowledge_version SET synced_at_ms=2000 WHERE kb_version_id=777071");
+        assertEquals(List.of(777071L), servingVersions());
+
+        projections.project(777007L, 777070L);
+        assertEquals(List.of(777070L), servingVersions(), "重新发布旧版本即回滚");
+        assertEquals("READY", status(777071L), "被替换的版本仍须可读，历史消息的引用要能打开");
+
+        bases.updateStatus(777007L, 0);
+        assertEquals(List.of(), servingVersions(), "停用后没有任何版本在用");
+        TenantContext.set("tenant-b");
+        assertThrows(BizException.class, () -> projections.projections(777007L), "不能读取其他租户的发布状态");
+    }
+
+    private List<Long> servingVersions() {
+        return projections.projections(777007L).stream().filter(KnowledgeProjectionVO::serving)
+            .map(KnowledgeProjectionVO::versionId).toList();
     }
 
     @Test

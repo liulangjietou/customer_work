@@ -1,6 +1,7 @@
 package com.richard.fyoung.customerwork.data.rag;
 
 import com.richard.fyoung.customerwork.core.dto.KnowledgeCitation;
+import com.richard.fyoung.customerwork.data.knowledge.KnowledgeProjectionStatus;
 import com.richard.fyoung.customerwork.data.knowledge.embedding.EmbeddingClient;
 import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeChunkDO;
 import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeVersionDO;
@@ -61,6 +62,7 @@ class ManagedKnowledgeTest {
         KnowledgeVersionDO v = new KnowledgeVersionDO();
         v.setKbVersionId(id);
         v.setKbCode("7");
+        v.setAccessStatus(KnowledgeProjectionStatus.READY);
         v.setKbName("售后FAQ");
         v.setTopN(3);
         v.setScoreThreshold(BigDecimal.ZERO);
@@ -176,6 +178,31 @@ class ManagedKnowledgeTest {
         assertNotNull(docs);
         assertTrue(docs.isEmpty());
         verify(store, never()).search(any());
+    }
+
+    /** 同一知识库新旧两版并存时，两版说法可能互相矛盾，只能检索最后发布的那一版。 */
+    @Test
+    @DisplayName("同一知识库只检索最后发布的版本，不同知识库互不影响")
+    void searchesOnlyLastPublishedVersionPerKnowledgeBase() {
+        VectorStore store = mock(VectorStore.class);
+        KnowledgeChunkMapper chunkMapper = mock(KnowledgeChunkMapper.class);
+        KnowledgeVersionMapper versionMapper = mock(KnowledgeVersionMapper.class);
+        KnowledgeVersionDO republishedOld = version(1L, 4);
+        republishedOld.setSyncedAtMs(300L);
+        KnowledgeVersionDO replaced = version(2L, 4);
+        replaced.setSyncedAtMs(200L);
+        KnowledgeVersionDO otherBase = version(3L, 4);
+        otherBase.setKbCode("8");
+        otherBase.setSyncedAtMs(100L);
+        when(versionMapper.selectList(any())).thenReturn(List.of(replaced, republishedOld, otherBase));
+        when(chunkMapper.selectPublicPartitions(anyLong())).thenReturn(List.of());
+
+        new ManagedKnowledge(store, chunkMapper, versionMapper, embedding(4), List.of())
+            .retrieve("问题", RetrieveConfig.builder().build()).block();
+
+        verify(chunkMapper).selectPublicPartitions(1L);
+        verify(chunkMapper).selectPublicPartitions(3L);
+        verify(chunkMapper, never()).selectPublicPartitions(2L);
     }
 
     /** 没有公开分区时不发检索——终端用户不该看到非公开文档。 */

@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.domain.KnowledgeAclMode;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.domain.KnowledgeDocumentOperation;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionResult;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionVO;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBase;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBaseVersion;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBaseVersionDocument;
@@ -17,8 +19,11 @@ import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.mapper.AiKnowledg
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.mapper.AiKnowledgeDocumentMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.mapper.AiKnowledgeDocumentRevisionMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.mapper.AiKnowledgeSourceMapper;
+import com.richard.fyoung.customeradmin.common.exception.BizException;
+import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customerwork.core.constant.StatusFlags;
 import com.richard.fyoung.customerwork.data.knowledge.KnowledgeProjectionStatus;
+import com.richard.fyoung.customerwork.data.knowledge.KnowledgeServingVersions;
 import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeChunkDO;
 import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeVersionDO;
 import com.richard.fyoung.customerwork.data.knowledge.vector.VectorCodec;
@@ -34,6 +39,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -80,14 +86,14 @@ public class KnowledgeProjectionService {
 
     /** 把指定版本完整投影到客服端库；仅 PUBLIC 的历史与当前修订交集可供客户检索与预览。 */
     @Transactional(rollbackFor = Exception.class)
-    public int project(Long knowledgeBaseId, Long versionId) {
+    public KnowledgeProjectionResult project(Long knowledgeBaseId, Long versionId) {
         // 必须先做锁定当前读；锁之前读取文档会在 REPEATABLE READ 下留下旧权限快照。
         AiKnowledgeBase knowledgeBase = accessGuard.lockActive(knowledgeBaseId);
         String tenant = TenantContext.require();
         AiKnowledgeBaseVersion version = versionMapper.selectById(versionId);
         if (version == null || !Objects.equals(version.getKnowledgeBaseId(), knowledgeBaseId)
             || !TenantContext.sameTenant(tenant, version.getTenantId())) {
-            throw new IllegalArgumentException("知识库版本不存在：kbId=" + knowledgeBaseId + " versionId=" + versionId);
+            throw new BizException(ResultCode.RESOURCE_NOT_FOUND, "知识库版本不存在: " + versionId);
         }
         KnowledgeProjectionGateway gateway = gatewayProvider.get();
         long now = System.currentTimeMillis();
@@ -95,6 +101,7 @@ public class KnowledgeProjectionService {
         ProjectionData data = load(versionId);
         List<Long> retainedIds = new ArrayList<>();
         int skippedNoVector = 0;
+        int publicChunks = 0;
         Integer dimensions = null;
         for (AiKnowledgeDocumentChunk source : data.chunks()) {
             float[] vector = parseVector(source);
@@ -112,8 +119,8 @@ public class KnowledgeProjectionService {
             target.setContent(source.getContent());
             target.setEmbedding(VectorCodec.encode(vector));
             target.setDimensions(vector.length);
-            target.setAclMode(publiclyReadable(knowledgeBase, version, member, revision, source, data)
-                ? KnowledgeAclMode.PUBLIC.name() : PRIVATE_ACL);
+            boolean readable = publiclyReadable(knowledgeBase, version, member, revision, source, data);
+            target.setAclMode(readable ? KnowledgeAclMode.PUBLIC.name() : PRIVATE_ACL);
             target.setExternalId(member == null ? null : member.getExternalId());
             target.setDocumentTitle(revision == null ? null : revision.getTitle());
             target.setSourceVersion(revision == null ? null : revision.getSourceVersion());
@@ -124,6 +131,7 @@ public class KnowledgeProjectionService {
                 throw new IllegalStateException("knowledge projection did not return a stable chunk id");
             }
             retainedIds.add(target.getId());
+            if (readable) publicChunks++;
         }
         gateway.chunkMapper().deleteVersionChunksExcept(versionId, retainedIds);
         upsertVersion(gateway, knowledgeBase, version, dimensions, retainedIds.size(), now);
@@ -131,9 +139,22 @@ public class KnowledgeProjectionService {
             log.error("knowledge projection skipped chunks without vector, errorCode={}, versionId={}, skipped={}",
                 "KB-PROJECTION-NO-VECTOR", versionId, skippedNoVector);
         }
-        log.info("knowledge projection done: kbId={} versionId={} chunks={} dimensions={}",
-            knowledgeBaseId, versionId, retainedIds.size(), dimensions);
-        return retainedIds.size();
+        log.info("knowledge projection done: kbId={} versionId={} chunks={} publicChunks={} dimensions={}",
+            knowledgeBaseId, versionId, retainedIds.size(), publicChunks, dimensions);
+        return new KnowledgeProjectionResult(retainedIds.size(), publicChunks, skippedNoVector);
+    }
+
+    /** 该知识库各版本在客服端库的发布状态；客服端库不可达时抛出，不能当成“未发布”。 */
+    public List<KnowledgeProjectionVO> projections(Long knowledgeBaseId) {
+        accessGuard.requireActive(knowledgeBaseId);
+        List<KnowledgeVersionDO> rows = gatewayProvider.get().versionMapper().selectList(
+            new QueryWrapper<KnowledgeVersionDO>()
+                .eq("tenant_id", TenantContext.require())
+                .eq("kb_code", String.valueOf(knowledgeBaseId)));
+        Set<Long> serving = KnowledgeServingVersions.select(rows).stream()
+            .map(KnowledgeVersionDO::getKbVersionId).collect(Collectors.toSet());
+        return rows.stream().map(row -> new KnowledgeProjectionVO(row.getKbVersionId(), row.getAccessStatus(),
+            serving.contains(row.getKbVersionId()), row.getChunkCount(), row.getSyncedAtMs())).toList();
     }
 
     /** READY 必须是最后一笔客服库写入，且仍持有统一的 Admin KB 行锁。 */

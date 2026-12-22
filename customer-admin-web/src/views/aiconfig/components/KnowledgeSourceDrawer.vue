@@ -4,6 +4,7 @@ import type { FormInstance } from 'element-plus'
 import CrudLoadState from '@/components/CrudLoadState.vue'
 import KnowledgeVersionPreviewDrawer from './KnowledgeVersionPreviewDrawer.vue'
 import { useAuthStore } from '@/store/auth'
+import { useKnowledgePublish, type PublishState } from '@/composables/useKnowledgePublish'
 import {
   createKnowledgeSource,
   deleteKnowledgeSource,
@@ -41,6 +42,29 @@ const canPreview = computed(
     auth.hasPermission('knowledge-base:view') &&
     auth.hasPermission('knowledge-base:source-preview'),
 )
+const canPublish = computed(() => auth.hasPermission('knowledge-base:edit'))
+const {
+  statusFailed: publishStatusFailed,
+  publishingId,
+  reset: resetPublish,
+  loadStatus: loadPublishStatus,
+  stateOf: publishStateOf,
+  publish: publishVersion,
+} = useKnowledgePublish(() => (props.modelValue ? (props.knowledgeBase?.id ?? null) : null))
+const publishStateLabel: Record<PublishState, string> = {
+  SERVING: '客服在用',
+  REPLACED: '已被替换',
+  STOPPED: '需重新发布',
+  NEVER: '未发布',
+  UNKNOWN: '—',
+}
+const publishStateType: Record<PublishState, 'info' | 'success' | 'warning'> = {
+  SERVING: 'success',
+  REPLACED: 'info',
+  STOPPED: 'warning',
+  NEVER: 'info',
+  UNKNOWN: 'info',
+}
 const previewVisible = ref(false)
 const previewVersion = ref<KnowledgeBaseVersionVO | null>(null)
 const loadError = ref<unknown>(null)
@@ -125,6 +149,7 @@ watch([() => props.modelValue, () => props.knowledgeBase?.id], ([visible]) => {
   lineageVisible.value = false
   previewVisible.value = false
   previewVersion.value = null
+  resetPublish()
   if (visible && props.knowledgeBase) void loadAll()
 })
 onBeforeUnmount(() => {
@@ -139,6 +164,7 @@ async function loadAll() {
     requestId === loadRequestId && props.modelValue && props.knowledgeBase?.id === knowledgeBaseId
   loading.value = true
   loadError.value = null
+  void loadPublishStatus()
   try {
     const [sourceRows, versionRows] = await Promise.all([
       fetchKnowledgeSources(knowledgeBaseId),
@@ -490,6 +516,19 @@ function shortHash(hash: string | null) {
       <el-tab-pane label="版本记录" name="versions">
         <div v-loading="loading">
           <div class="section-title versions-title"><span>不可变版本</span></div>
+          <p class="subtle publish-hint">
+            同步文档只会生成新版本，发布后客服才会检索到。文档或权限变化会停用已发布的版本，需要重新发布。
+          </p>
+          <el-alert
+            v-if="publishStatusFailed"
+            class="publish-hint"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="客服端发布状态读取失败"
+          >
+            <el-button link type="primary" @click="loadPublishStatus">重新读取</el-button>
+          </el-alert>
           <el-table
             :data="versions"
             border
@@ -522,6 +561,24 @@ function shortHash(hash: string | null) {
             </el-table-column>
             <el-table-column prop="changeNote" label="变更说明" min-width="180" />
             <el-table-column prop="createTime" label="创建时间" width="180" />
+            <el-table-column label="客服端" width="130" fixed="right">
+              <template #default="{ row }">
+                <div class="publish-cell">
+                  <el-tag :type="publishStateType[publishStateOf(row.id)]">{{
+                    publishStateLabel[publishStateOf(row.id)]
+                  }}</el-tag>
+                  <el-button
+                    v-if="canPublish && row.documentCount > 0"
+                    link
+                    type="primary"
+                    :loading="publishingId === row.id"
+                    :disabled="publishingId != null && publishingId !== row.id"
+                    @click="publishVersion(row, knowledgeBase?.kbName ?? '')"
+                    >{{ publishStateOf(row.id) === 'SERVING' ? '重新发布' : '发布' }}</el-button
+                  >
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column v-if="canPreview" label="原文" width="120" fixed="right">
               <template #default="{ row }">
                 <el-button
@@ -707,6 +764,15 @@ function shortHash(hash: string | null) {
 }
 .versions-title {
   margin-top: 28px;
+}
+.publish-hint {
+  margin: 0 0 12px;
+}
+.publish-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 code {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
