@@ -27,7 +27,12 @@ export function fetchMyMemories(limit = 50): Promise<MemoryList> {
   return request({ url: '/customer/user/privacy/memory', method: 'get', params: { limit } })
 }
 
-/** 删除本人全部长期记忆（不改变同意状态）。 */
+/** 导出本人的长期记忆、事实记录与授权状态。200 是服务端单次返回的上限。 */
+export function exportMyMemories(): Promise<Record<string, unknown>> {
+  return request({ url: '/customer/user/privacy/memory/export', method: 'get', params: { limit: 200 } })
+}
+
+/** 删除本人全部长期记忆。服务端会同时撤回授权。 */
 export function deleteMyMemories(): Promise<void> {
   return request({ url: '/customer/user/privacy/memory', method: 'delete' })
 }

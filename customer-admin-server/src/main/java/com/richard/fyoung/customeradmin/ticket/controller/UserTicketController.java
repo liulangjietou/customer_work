@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.ticket.controller;
 
 import com.richard.fyoung.customerwork.capability.assist.TicketAssistView;
+import com.richard.fyoung.customerwork.capability.assist.TicketExecutionView;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.richard.fyoung.customeradmin.common.log.OperationLog;
 import com.richard.fyoung.customeradmin.common.result.Result;
@@ -94,6 +95,13 @@ public class UserTicketController {
     @GetMapping("/{id}/assist")
     public Result<TicketAssistView> assist(@PathVariable String id) {
         return Result.success(ticketService.assist(id));
+    }
+
+    /** 智能体的处理过程，只含步骤类型、时间与工具名。 */
+    @SaCheckPermission("user-ticket:view")
+    @GetMapping("/{id}/execution")
+    public Result<TicketExecutionView> execution(@PathVariable String id) {
+        return Result.success(ticketService.execution(id));
     }
 
     /** 回执只提供已有消息视图，不赋予发送权限；调用端和客服服务仍校验当前租户与本人身份。 */

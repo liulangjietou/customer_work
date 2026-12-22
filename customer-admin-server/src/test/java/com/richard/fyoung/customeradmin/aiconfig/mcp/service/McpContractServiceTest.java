@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -125,6 +127,23 @@ class McpContractServiceTest {
         assertEquals(TENANT, tenantAtInsert.get(),
             "落库那一刻租户上下文丢了——持久层的租户过滤会 fail-closed，"
                 + "而单测里没有拦截器，只断言 insert 被调用过是照不出来的");
+    }
+
+    @Test
+    @DisplayName("定时检测：契约没变不落库，变了才落")
+    void scheduledCheckOnlyPersistsChanges() {
+        List<McpDebugToolVO> tools = List.of(tool("refund", "退款", Map.of("orderNo", schema("string")),
+            List.of("orderNo")));
+        when(contractMapper.selectOne(any())).thenReturn(snapshotOf(tools));
+        givenRemoteTools(tools);
+
+        assertTrue(service.captureIfChanged(MCP_ID).join().isEmpty());
+        verify(contractMapper, never()).insert(any(AiMcpToolContract.class));
+
+        givenRemoteTools(List.of());
+        McpContractSnapshotVO changed = service.captureIfChanged(MCP_ID).join().orElseThrow();
+        assertEquals(McpDriftSeverity.BREAKING.name(), changed.driftSeverity());
+        verify(contractMapper).insert(any(AiMcpToolContract.class));
     }
 
     private void givenRemoteTools(List<McpDebugToolVO> tools) {

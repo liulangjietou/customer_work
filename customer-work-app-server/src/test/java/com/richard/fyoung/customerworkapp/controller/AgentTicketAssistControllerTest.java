@@ -1,5 +1,8 @@
 package com.richard.fyoung.customerworkapp.controller;
 
+import com.richard.fyoung.customerwork.infra.diagnostics.DiagnosticService;
+import com.richard.fyoung.customerwork.infra.diagnostics.SessionDiagnostic;
+import com.richard.fyoung.customerwork.observability.AuditRecord;
 import com.richard.fyoung.customerwork.capability.assist.ConversationSummary;
 import com.richard.fyoung.customerwork.capability.assist.ConversationSummaryService;
 import com.richard.fyoung.customerwork.data.ticket.Ticket;
@@ -28,6 +31,7 @@ class AgentTicketAssistControllerTest {
     private static final String SECRET = "assist-controller-test-secret";
     private final TicketService tickets = mock(TicketService.class);
     private final ConversationSummaryService summaries = mock(ConversationSummaryService.class);
+    private final DiagnosticService diagnostics = mock(DiagnosticService.class);
     private WebTestClient client;
 
     @BeforeEach
@@ -35,7 +39,7 @@ class AgentTicketAssistControllerTest {
         var properties = new CustomerWorkProperties();
         properties.getTenant().setEnabled(true);
         properties.getAgentAccess().setSecret(SECRET);
-        client = WebTestClient.bindToController(new AgentTicketAssistController(tickets, summaries))
+        client = WebTestClient.bindToController(new AgentTicketAssistController(tickets, summaries, diagnostics))
             .webFilter(new AgentAuthWebFilter(properties)).build();
         when(tickets.find("ticket-a")).thenAnswer(invocation ->
             "tenant-a".equals(TenantContext.get())
@@ -82,6 +86,35 @@ class AgentTicketAssistControllerTest {
         when(summaries.readCurrent("trusted-conversation")).thenThrow(new IllegalStateException("history down"));
         client.get().uri("/api/customer/agent/tickets/ticket-a/assist")
             .header("X-Agent-Token", token("tenant-a")).exchange().expectStatus().is5xxServerError();
+    }
+
+    @Test
+    void executionStepsMustNotExposeAuditPayload() {
+        when(diagnostics.diagnose("trusted-conversation", 50, 0)).thenAnswer(invocation -> {
+            assertEquals("tenant-a", TenantContext.get());
+            var diagnostic = new SessionDiagnostic();
+            diagnostic.setDialogStage("PROCESSING");
+            diagnostic.setAuditAvailable(true);
+            diagnostic.getDegradedSources().add("approvals: jdbc:mysql://internal-host");
+            diagnostic.setRecentAudit(List.of(
+                new AuditRecord("error", "agent", "{\"error\":\"internal-host refused\"}", 3L),
+                new AuditRecord("final-answer", "agent", "not-json", 2L),
+                new AuditRecord("tool-call", "agent", "{\"tool\":\"queryOrder\",\"args\":\"13800000000\"}", 1L)));
+            return diagnostic;
+        });
+        client.get().uri("/api/customer/agent/tickets/ticket-a/execution")
+            .header("X-Agent-Token", token("tenant-a")).exchange().expectStatus().isOk()
+            .expectBody().json("""
+                {"ticketId":"ticket-a","dialogStage":"PROCESSING","recorded":true,"complete":false,"steps":[
+                {"type":"error","tool":null,"createdAtMs":3},{"type":"final-answer","tool":null,"createdAtMs":2},
+                {"type":"tool-call","tool":"queryOrder","createdAtMs":1}]}""", true);
+    }
+
+    @Test
+    void foreignTenantMustNotReachExecutionSteps() {
+        client.get().uri("/api/customer/agent/tickets/ticket-a/execution")
+            .header("X-Agent-Token", token("tenant-b")).exchange().expectStatus().isNotFound();
+        verifyNoInteractions(diagnostics);
     }
 
     private String token(String tenant) {

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -84,7 +85,25 @@ public class McpContractService {
 
         return mcpService.listDebugTools(mcpId)
             .thenApply(tools -> TenantContext.callWith(tenantId,
-                () -> persistSnapshot(mcpId, operatorId, toDescriptors(tools))));
+                () -> persistSnapshot(mcpId, operatorId, McpToolContract.of(toDescriptors(tools)),
+                    latestEntity(mcpId))));
+    }
+
+    /**
+     * 定时检测用：契约与上一条一致时不落库，历史里只留真正的变化。
+     *
+     * @return 新落库的快照；没有变化时为空
+     */
+    public CompletableFuture<Optional<McpContractSnapshotVO>> captureIfChanged(Long mcpId) {
+        String tenantId = TenantContext.get();
+        return mcpService.listDebugTools(mcpId)
+            .thenApply(tools -> TenantContext.callWith(tenantId, () -> {
+                McpToolContract current = McpToolContract.of(toDescriptors(tools));
+                AiMcpToolContract previous = latestEntity(mcpId);
+                return previous != null && current.hash().equals(previous.getContractHash())
+                    ? Optional.empty()
+                    : Optional.of(persistSnapshot(mcpId, null, current, previous));
+            }));
     }
 
     /** 最近若干条快照，最新在前。 */
@@ -104,9 +123,7 @@ public class McpContractService {
     }
 
     private McpContractSnapshotVO persistSnapshot(Long mcpId, Long operatorId,
-                                                 List<McpToolDescriptor> descriptors) {
-        McpToolContract current = McpToolContract.of(descriptors);
-        AiMcpToolContract previous = latestEntity(mcpId);
+                                                 McpToolContract current, AiMcpToolContract previous) {
         McpContractDrift drift = McpContractDrift.between(toContract(previous), current);
 
         AiMcpToolContract row = new AiMcpToolContract();

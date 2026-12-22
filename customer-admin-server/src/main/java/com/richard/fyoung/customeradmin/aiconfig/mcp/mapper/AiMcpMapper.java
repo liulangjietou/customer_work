@@ -17,4 +17,9 @@ public interface AiMcpMapper extends BaseMapper<AiMcp> {
     @InterceptorIgnore(tenantLine = "1")
     @Select("SELECT * FROM ai_mcp WHERE deleted = 0 AND status = 1")
     List<AiMcp> selectAllEnabledForProductionValidation();
+
+    /** 契约定时检测专用：只取定位所需的两列，具体读取须先恢复所属租户。 */
+    @InterceptorIgnore(tenantLine = "1")
+    @Select("SELECT id, tenant_id FROM ai_mcp WHERE deleted = 0 AND status = 1 ORDER BY id")
+    List<AiMcp> selectAllEnabledIds();
 }

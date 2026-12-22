@@ -1,5 +1,5 @@
 # =============================================================================
-# 客服系统告警规则（13 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
+# 客服系统告警规则（14 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
 #
 #   customerwork.agent.requests / .errors / .reasoning        Counter，无 tag
 #     -> customerwork_agent_requests_total / _errors_total / _reasoning_total
@@ -192,3 +192,13 @@ groups:
         annotations:
           summary: "[{{ $labels.job }}] 死信待重投积压"
           description: "待重投死信 {{ $value }} 条，超过 50 且持续 10 分钟，请检查下游恢复情况与租约消费者。"
+
+      # 14. 远端 MCP 改了工具参数，智能体按旧参数发起的调用会失败。
+      #     需 admin.mcp-contract-monitor.enabled=true 才有数据（McpContractMonitor，Counter，tag=severity）。
+      - alert: CustomerWorkMcpContractBreaking
+        expr: increase(customerwork_mcp_contract_drift_total{severity="BREAKING"}[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] MCP 工具契约出现不兼容变化"
+          description: "请到后台「MCP 管理 → 契约」查看具体变化，核对受影响的智能体。"

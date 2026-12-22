@@ -8,6 +8,7 @@ import type { TicketAssistAdoption } from '@/types/ticket'
 import { useTicketConversation } from '../useTicketConversation'
 import TicketContextPanel from './TicketContextPanel.vue'
 import TicketAssistPanel from './TicketAssistPanel.vue'
+import TicketExecutionPanel from './TicketExecutionPanel.vue'
 
 const MAX_REPLY_CONTENT_BYTES = 65_535
 const props = defineProps<{
@@ -480,6 +481,7 @@ onScopeDispose(() => {
           "
           @adopt="adoptSuggestion"
         />
+        <TicketExecutionPanel :ticket-id="ticketId" />
         <TicketContextPanel
           v-if="detail"
           :detail="detail"
@@ -505,7 +507,7 @@ onScopeDispose(() => {
           :adopt-reason="
             samePending ? '当前草稿正在核对保存结果，请完成核对后再采用。' : readonlyReason
           "
-          @adopt="adoptSuggestion" /><TicketContextPanel
+          @adopt="adoptSuggestion" /><TicketExecutionPanel :ticket-id="ticketId" /><TicketContextPanel
           v-if="detail"
           :detail="detail"
           :agent-id="agentId"

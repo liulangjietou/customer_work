@@ -262,6 +262,10 @@ admin:
       # 期间请求直接走备用模型；熔断到期自动半开（重置计数、放行一次主模型尝试）。见 ModelCircuitBreakerRegistry。
       failure-threshold: ${ADMIN_MODEL_FAILOVER_FAILURE_THRESHOLD:3}
       open-duration-seconds: ${ADMIN_MODEL_FAILOVER_OPEN_DURATION_SECONDS:60}
+  mcp-contract-monitor:
+    # 会真实连接每个已启用的 MCP（stdio 类型会启动子进程），按需开启
+    enabled: ${ADMIN_MCP_CONTRACT_MONITOR_ENABLED:false}
+    interval-minutes: ${ADMIN_MCP_CONTRACT_MONITOR_INTERVAL_MINUTES:360}
   model-health:
     # 持续探测会产生真实模型调用费用，开发环境默认关闭；生产清单显式开启。
     enabled: ${ADMIN_MODEL_HEALTH_ENABLED:false}

@@ -3,6 +3,7 @@ import type {
   TicketAssistView,
   TicketCloseRequest,
   TicketDetailVO,
+  TicketExecutionView,
   TicketHoldRequest,
   TicketMessageVO,
   TicketMessageReceipt,
@@ -135,6 +136,15 @@ export function updateTicketCategory(id: string, category: TicketCategory) {
 export function getTicketWsCredential() {
   return request<WsCredentialVO>({
     url: `${BASE_URL}/ws-credential`,
+    method: 'get',
+    suppressErrorMessage: true,
+  })
+}
+
+/** 智能体在该工单会话里的处理过程。 */
+export function getTicketExecution(id: string) {
+  return request<TicketExecutionView>({
+    url: `${BASE_URL}/${encodeURIComponent(id)}/execution`,
     method: 'get',
     suppressErrorMessage: true,
   })
