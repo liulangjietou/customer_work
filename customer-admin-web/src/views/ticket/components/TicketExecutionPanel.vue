@@ -45,7 +45,7 @@ function formatTime(ms: number) {
   <section class="ticket-execution" aria-label="智能体处理过程">
     <div class="heading">
       <h3>智能体处理过程</h3>
-      <el-button text :loading="loading" @click="load">{{ data ? '刷新' : '查看' }}</el-button>
+      <el-button text :loading="loading" @click="load">{{ data ? '刷新过程' : '查看过程' }}</el-button>
     </div>
     <CrudLoadState :error="error" :has-stale-data="!!data" :loading="loading" @retry="load" />
     <template v-if="data">

@@ -67,7 +67,7 @@ for (const viewport of [{ width: 1680, height: 1050 }, { width: 390, height: 844
     const panel = page.getByRole('region', { name: '智能体处理过程' })
     await expect(panel).toBeVisible()
     expect(requests).toEqual([])
-    await panel.getByRole('button', { name: '查看', exact: true }).click()
+    await panel.getByRole('button', { name: '查看过程', exact: true }).click()
     await expect(panel).toContainText('当前阶段：业务处理')
     await expect(panel).toContainText('调用工具：queryOrder')
     await expect(panel).toContainText('部分信息读取失败')
@@ -75,6 +75,6 @@ for (const viewport of [{ width: 1680, height: 1050 }, { width: 390, height: 844
     await noOverflow(page)
     await page.screenshot({ path: testInfo.outputPath(`ticket-execution-${viewport.width}.png`) })
     view = { ...view, complete: true, recorded: false, steps: [] }
-    await panel.getByRole('button', { name: '刷新', exact: true }).click()
+    await panel.getByRole('button', { name: '刷新过程', exact: true }).click()
     await expect(panel).toContainText('系统没有开启处理过程记录')
   })
