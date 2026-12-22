@@ -21,6 +21,7 @@ import com.richard.fyoung.customerwork.data.attachment.VisionOcrParser;
 import com.richard.fyoung.customerwork.data.attachment.VisionOcrService;
 import com.richard.fyoung.customerwork.data.attachment.VisionOcrServices;
 import com.richard.fyoung.customerwork.infra.config.ChatModelFactory;
+import com.richard.fyoung.customerwork.infra.config.ModelHttpEgress;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -71,7 +72,8 @@ public class AdminAttachmentConfig {
                 ? ChatModelFactory.resolveDashScopeKey(ocr.getApiKey())
                 : ocr.getApiKey();
             return ChatModelFactory.build(ocr.getProvider(), ocr.getModelName(), apiKey, ocr.getBaseUrl(),
-                false, GenerateOptions.builder().build(), null, null);
+                false, GenerateOptions.builder().build(), null, null,
+                ModelHttpEgress.deploymentTrusted());
         };
         // 与 8080 侧同一套记账口径，避免两边对同一次 OCR 算出不同的账
         VisionOcrUsageRecorder usageRecorder = new MeteredVisionOcrUsageRecorder(

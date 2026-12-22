@@ -57,6 +57,8 @@ public class RuntimeConfigApplier {
     private final CustomerServiceService customerServiceService;
     /** 部署级出网信任边界；不能由收到的运行时载荷自行修改。 */
     private final ModelEndpointPolicy endpointPolicy;
+    /** 热配置端点不可信：推理请求在连接层复用同一策略。 */
+    private final ModelHttpEgress modelEgress;
     /** 进程启动时的 yml/Java 基线；完整快照显式 null 用它清除旧热覆盖。 */
     private final int baselineMaxIters;
     /** 与全部 Agent 治理中间件共享的生命周期总闸门。 */
@@ -107,6 +109,7 @@ public class RuntimeConfigApplier {
         this.nacosPromptService = nacosPromptService;
         this.customerServiceService = customerServiceService;
         this.endpointPolicy = endpointPolicy;
+        this.modelEgress = ModelHttpEgress.governedBy(endpointPolicy);
         this.runtimeAccessState = runtimeAccessState;
         this.baselineMaxIters = properties.getAgent().getMaxIters();
     }
@@ -153,7 +156,7 @@ public class RuntimeConfigApplier {
                 ? modelConfig.buildChain(staged,
                     attribution(dto.getModel().getProvider(), dto.getModel().getDeploymentId(),
                         dto.getModel().getName(), dto.getModel().getPricing()),
-                    fallbackAttribution(dto.getFallback()), unavailableBaselineDeployments(dto))
+                    fallbackAttribution(dto.getFallback()), unavailableBaselineDeployments(dto), modelEgress)
                 : buildPolicyChain(dto.getRoutingPolicy(), staged, routingApiKeys),
                 "runtime baseline model chain must not be null");
             Model newChain = Objects.requireNonNull(dto.getOnlineExperiment() == null
@@ -221,15 +224,17 @@ public class RuntimeConfigApplier {
      * DTO 是本次 Nacos 消息的私有反序列化对象，可安全原地规范化；任一端点失败则整份配置拒绝。
      */
     private void validateAndNormalizeModelEndpoints(CustomerWorkRuntimeConfig dto) {
-        dto.getModel().setBaseUrl(normalizeOptionalEndpoint(dto.getModel().getBaseUrl()));
-        if (dto.getFallback() != null) {
-            dto.getFallback().setBaseUrl(normalizeOptionalEndpoint(dto.getFallback().getBaseUrl()));
+        dto.getModel().setBaseUrl(normalizeEndpoint(dto.getModel().getProvider(), dto.getModel().getBaseUrl()));
+        if (dto.getFallback() != null && dto.getFallback().isEnabled()) {
+            dto.getFallback().setBaseUrl(normalizeEndpoint(dto.getFallback().getProvider(),
+                dto.getFallback().getBaseUrl()));
         }
         if (dto.getRoutingPolicy() != null && !CollectionUtils.isEmpty(dto.getRoutingPolicy().getDeployments())) {
             for (CustomerWorkRuntimeConfig.RoutingDeployment deployment
                 : dto.getRoutingPolicy().getDeployments()) {
                 if (deployment != null) {
-                    deployment.setBaseUrl(normalizeOptionalEndpoint(deployment.getBaseUrl()));
+                    deployment.setBaseUrl(normalizeEndpoint(deployment.getProvider(),
+                        deployment.getBaseUrl()));
                 }
             }
         }
@@ -241,14 +246,20 @@ public class RuntimeConfigApplier {
 
     private void normalizeExperimentArm(CustomerWorkRuntimeConfig.ExperimentArm arm) {
         if (arm != null) {
-            arm.setBaseUrl(normalizeOptionalEndpoint(arm.getBaseUrl()));
+            arm.setBaseUrl(normalizeEndpoint(arm.getProvider(), arm.getBaseUrl()));
         }
     }
 
-    private String normalizeOptionalEndpoint(String baseUrl) {
-        return StringUtils.hasText(baseUrl)
-            ? endpointPolicy.validateAndNormalizeBaseUrl(baseUrl)
-            : baseUrl;
+    /**
+     * 未下发 baseUrl 时请求会发往厂商默认端点，它同样要过策略：否则白名单未收录该厂商（或厂商是默认指向
+     * 本机的 Ollama）时，这份配置能应用成功、却在第一次推理时才被连接层拒绝。
+     */
+    private String normalizeEndpoint(String provider, String baseUrl) {
+        if (StringUtils.hasText(baseUrl)) {
+            return endpointPolicy.validateAndNormalizeBaseUrl(baseUrl);
+        }
+        endpointPolicy.validateAndNormalizeBaseUrl(ModelProviders.DefaultBaseUrls.of(provider));
+        return baseUrl;
     }
 
     private Model buildExperimentChain(CustomerWorkRuntimeConfig.OnlineExperiment experiment,
@@ -278,7 +289,7 @@ public class RuntimeConfigApplier {
                 "online experiment deployment API key is missing: " + arm.getDeploymentId());
         }
         Model candidate = modelConfig.buildByProvider(
-            arm.getProvider(), arm.getName(), key, arm.getBaseUrl(), staged);
+            arm.getProvider(), arm.getName(), key, arm.getBaseUrl(), staged, modelEgress);
         if (staged.getRetry().isEnabled()) {
             candidate = new ResilientChatModel(candidate, staged.getRetry().getMaxAttempts(),
                 staged.getRetry().getBackoffMs());
@@ -306,7 +317,7 @@ public class RuntimeConfigApplier {
                     "routing deployment API key is missing: " + deployment.getDeploymentId());
             }
             Model candidate = modelConfig.buildByProvider(deployment.getProvider(), deployment.getName(),
-                key, deployment.getBaseUrl(), staged);
+                key, deployment.getBaseUrl(), staged, modelEgress);
             if (staged.getRetry().isEnabled()) {
                 candidate = new ResilientChatModel(candidate, staged.getRetry().getMaxAttempts(),
                     staged.getRetry().getBackoffMs());

@@ -69,25 +69,25 @@ public class ModelConfig {
         return buildChain(cfg,
             ModelCallAttribution.unpriced(cfg.getProvider(), PRIMARY_CANDIDATE_ID, cfg.getName()),
             ModelCallAttribution.unpriced(cfg.getFallback().getProvider(), FALLBACK_CANDIDATE_ID,
-                cfg.getFallback().getName()));
+                cfg.getFallback().getName()), Set.of(), ModelHttpEgress.deploymentTrusted());
     }
 
-    /** 按发布快照构建模型链；归因装饰器必须包在每个真实候选上，才能记录实际命中的部署。 */
+    /**
+     * 按发布快照构建模型链；归因装饰器必须包在每个真实候选上，才能记录实际命中的部署。
+     *
+     * <p>按健康 overlay 预先剔除硬不可用候选；本地调用熔断仍负责处理快照发布间隙的故障。
+     * {@code egress} 只作用于随快照下发的主备模型——分级路由的经济档始终取自 yml，按部署可信处理。</p>
+     */
     Model buildChain(ModelProperties cfg, ModelCallAttribution primaryAttribution,
-                     ModelCallAttribution fallbackAttribution) {
-        return buildChain(cfg, primaryAttribution, fallbackAttribution, Set.of());
-    }
-
-    /** 按健康 overlay 预先剔除硬不可用候选；本地调用熔断仍负责处理快照发布间隙的故障。 */
-    Model buildChain(ModelProperties cfg, ModelCallAttribution primaryAttribution,
-                     ModelCallAttribution fallbackAttribution, Set<Long> unavailableDeployments) {
-        Model primary = new AttributedModel(buildPrimary(cfg), primaryAttribution);
+                     ModelCallAttribution fallbackAttribution, Set<Long> unavailableDeployments,
+                     ModelHttpEgress egress) {
+        Model primary = new AttributedModel(buildPrimary(cfg, egress), primaryAttribution);
 
         Model model = primary;
         ModelProperties.Fallback fb = cfg.getFallback();
         if (fb.isEnabled()) {
             Model fallback = new AttributedModel(buildByProvider(fb.getProvider(), fb.getName(),
-                fb.getApiKey(), fb.getBaseUrl(), cfg), fallbackAttribution);
+                fb.getApiKey(), fb.getBaseUrl(), cfg, egress), fallbackAttribution);
             log.info("已启用私有化兜底：主 {} -> 兜底 {}({})",
                 primary.getModelName(), fb.getProvider(), fb.getName());
             model = new FailoverModel(
@@ -110,7 +110,8 @@ public class ModelConfig {
         ModelProperties.TieredRouting tiered = cfg.getTieredRouting();
         if (tiered.isEnabled()) {
             Model economy = new AttributedModel(buildByProvider(tiered.getProvider(), tiered.getName(),
-                resolveKey(tiered.getProvider(), tiered.getApiKey()), tiered.getBaseUrl(), cfg),
+                resolveKey(tiered.getProvider(), tiered.getApiKey()), tiered.getBaseUrl(), cfg,
+                ModelHttpEgress.deploymentTrusted()),
                 ModelCallAttribution.unpriced(tiered.getProvider(), null, tiered.getName()));
             log.info("已启用模型分级路由：经济档 {}({}) / 标准档 {}",
                 tiered.getProvider(), tiered.getName(), model.getModelName());
@@ -133,11 +134,11 @@ public class ModelConfig {
             : configuredKey;
     }
 
-    private Model buildPrimary(ModelProperties cfg) {
+    private Model buildPrimary(ModelProperties cfg, ModelHttpEgress egress) {
         String apiKey = ModelProviders.DASHSCOPE.equalsIgnoreCase(cfg.getProvider())
             ? ChatModelFactory.resolveDashScopeKey(cfg.getApiKey())
             : cfg.getApiKey();
-        Model model = buildByProvider(cfg.getProvider(), cfg.getName(), apiKey, cfg.getBaseUrl(), cfg);
+        Model model = buildByProvider(cfg.getProvider(), cfg.getName(), apiKey, cfg.getBaseUrl(), cfg, egress);
         log.info("模型层初始化完成：provider={}, model={}, stream={}",
             cfg.getProvider(), cfg.getName(), cfg.isStream());
         return model;
@@ -150,8 +151,8 @@ public class ModelConfig {
 
     /** 按厂商构建模型：委托 {@link ChatModelFactory#build}，stream 与高级生成参数取自 {@code cfg}。 */
     Model buildByProvider(String provider, String name, String apiKey, String baseUrl,
-                          ModelProperties cfg) {
+                          ModelProperties cfg, ModelHttpEgress egress) {
         return ChatModelFactory.build(provider, name, apiKey, baseUrl, cfg.isStream(),
-            ChatModelFactory.buildOptions(cfg), cfg.getEnableSearch(), cfg.getEnableThinking());
+            ChatModelFactory.buildOptions(cfg), cfg.getEnableSearch(), cfg.getEnableThinking(), egress);
     }
 }

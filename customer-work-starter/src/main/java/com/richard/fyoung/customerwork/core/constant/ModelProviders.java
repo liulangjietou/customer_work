@@ -90,12 +90,41 @@ public final class ModelProviders {
      */
     public static final class DefaultBaseUrls {
 
+        public static final String DASHSCOPE = "https://dashscope.aliyuncs.com";
+        public static final String OPENAI = "https://api.openai.com";
+        public static final String ANTHROPIC = "https://api.anthropic.com";
+        public static final String GEMINI = "https://generativelanguage.googleapis.com";
+        public static final String OLLAMA = "http://localhost:11434";
         public static final String GLM = "https://open.bigmodel.cn/api/paas/v4";
         public static final String DEEPSEEK = "https://api.deepseek.com";
         public static final String KIMI = "https://api.moonshot.cn/v1";
         public static final String MINIMAX = "https://api.minimaxi.com/v1";
 
         private DefaultBaseUrls() {
+        }
+
+        /** 未配置 baseUrl 时该厂商实际会访问的端点；编码未知按默认厂商处理，与建模工厂一致。 */
+        public static String of(String provider) {
+            switch (normalize(provider)) {
+                case ModelProviders.OPENAI:
+                    return OPENAI;
+                case ModelProviders.ANTHROPIC:
+                    return ANTHROPIC;
+                case ModelProviders.GEMINI:
+                    return GEMINI;
+                case ModelProviders.OLLAMA:
+                    return OLLAMA;
+                case ModelProviders.GLM:
+                    return GLM;
+                case ModelProviders.DEEPSEEK:
+                    return DEEPSEEK;
+                case ModelProviders.KIMI:
+                    return KIMI;
+                case ModelProviders.MINIMAX:
+                    return MINIMAX;
+                default:
+                    return DASHSCOPE;
+            }
         }
     }
 

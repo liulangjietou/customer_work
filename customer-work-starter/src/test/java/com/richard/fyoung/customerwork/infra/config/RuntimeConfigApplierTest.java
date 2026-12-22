@@ -70,7 +70,7 @@ class RuntimeConfigApplierTest {
 
         assertFalse(accessState.isActive());
         assertSame(initial, mutableModel.current());
-        verify(modelConfig, never()).buildChain(any(), any(), any(), any());
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
         verify(customerServiceService).flushHotAgents();
     }
 
@@ -87,7 +87,7 @@ class RuntimeConfigApplierTest {
         ModelConfig modelConfig = mock(ModelConfig.class);
         Model newChain = mock(Model.class);
         when(newChain.getModelName()).thenReturn("new-chain");
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(newChain);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(newChain);
 
         Model initial = mock(Model.class);
         when(initial.getModelName()).thenReturn("old-chain");
@@ -124,7 +124,7 @@ class RuntimeConfigApplierTest {
     void buildFailureKeepsOldConfig() {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         ModelConfig modelConfig = mock(ModelConfig.class);
-        when(modelConfig.buildChain(any(), any(), any(), any()))
+        when(modelConfig.buildChain(any(), any(), any(), any(), any()))
             .thenThrow(new IllegalStateException("build boom"));
 
         Model initial = mock(Model.class);
@@ -171,7 +171,7 @@ class RuntimeConfigApplierTest {
         String oldProvider = properties.getModel().getProvider();
         ModelConfig modelConfig = mock(ModelConfig.class);
         Model newChain = mock(Model.class);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(newChain);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(newChain);
         Model initial = mock(Model.class);
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(initial);
         NacosPromptService prompt = new NacosPromptService(properties);
@@ -209,7 +209,7 @@ class RuntimeConfigApplierTest {
         bad.getModel().setName("");
 
         assertFalse(applier.apply(bad, null, null));
-        verify(modelConfig, never()).buildChain(any(), any(), any(), any());
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
         verify(css, never()).flushHotAgents();
     }
 
@@ -229,8 +229,8 @@ class RuntimeConfigApplierTest {
 
         assertFalse(applier.apply(dto, "real-secret", null));
 
-        verify(modelConfig, never()).buildChain(any(), any(), any(), any());
-        verify(modelConfig, never()).buildByProvider(any(), any(), any(), any(), any());
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
+        verify(modelConfig, never()).buildByProvider(any(), any(), any(), any(), any(), any());
         verify(customerServiceService, never()).flushHotAgents();
         assertSame(initial, mutableModel.current());
         assertEquals("dashscope", properties.getModel().getProvider());
@@ -241,7 +241,7 @@ class RuntimeConfigApplierTest {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         properties.getAgent().setMaxIters(10);
         ModelConfig modelConfig = mock(ModelConfig.class);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(mock(Model.class));
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(mock(Model.class));
         NacosPromptService prompt = new NacosPromptService(properties);
         CustomerServiceService customerServiceService = mock(CustomerServiceService.class);
@@ -276,7 +276,7 @@ class RuntimeConfigApplierTest {
         when(standard.getContextWindowSize()).thenReturn(8192);
         when(economy.getContextWindowSize()).thenReturn(4096);
         when(fallback.getContextWindowSize()).thenReturn(4096);
-        when(modelConfig.buildByProvider(any(), any(), any(), any(), any()))
+        when(modelConfig.buildByProvider(any(), any(), any(), any(), any(), any()))
             .thenReturn(standard, economy, fallback);
         Model initial = mock(Model.class);
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(initial);
@@ -321,8 +321,8 @@ class RuntimeConfigApplierTest {
         when(baseline.getContextWindowSize()).thenReturn(8192);
         when(control.getContextWindowSize()).thenReturn(8192);
         when(treatment.getContextWindowSize()).thenReturn(4096);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(baseline);
-        when(modelConfig.buildByProvider(any(), any(), any(), any(), any()))
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(baseline);
+        when(modelConfig.buildByProvider(any(), any(), any(), any(), any(), any()))
             .thenReturn(control, treatment);
         Model initial = mock(Model.class);
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(initial);
@@ -342,9 +342,9 @@ class RuntimeConfigApplierTest {
         assertEquals(7L, experimentModel.spec().experimentId());
         assertEquals(3, experimentModel.spec().revision());
         verify(modelConfig).buildByProvider(eq("openai"), eq("control-model"), eq("control-key"),
-            eq("https://control.example.com"), any());
+            eq("https://control.example.com"), any(), any());
         verify(modelConfig).buildByProvider(eq("dashscope"), eq("treatment-model"), eq("treatment-key"),
-            eq("https://treatment.example.com"), any());
+            eq("https://treatment.example.com"), any(), any());
         verify(customerServiceService).flushHotAgents();
     }
 
@@ -355,8 +355,8 @@ class RuntimeConfigApplierTest {
         ModelConfig modelConfig = mock(ModelConfig.class);
         Model baseline = mock(Model.class);
         Model control = mock(Model.class);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(baseline);
-        when(modelConfig.buildByProvider(any(), any(), any(), any(), any()))
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(baseline);
+        when(modelConfig.buildByProvider(any(), any(), any(), any(), any(), any()))
             .thenReturn(control)
             .thenThrow(new IllegalStateException("treatment build failed"));
         Model initial = mock(Model.class);

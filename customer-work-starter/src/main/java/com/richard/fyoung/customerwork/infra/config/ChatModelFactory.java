@@ -44,13 +44,14 @@ public final class ChatModelFactory {
      * <p>框架的推断表只收录各厂商官方模型名（{@code gpt-4o} / {@code qwen-plus} 等），
      * 第三方模型走 OpenAI 兼容协议接入时推断不出来、{@code getContextWindowSize()} 返回 0。
      * 有权威声明值的场景请改用 {@link #build(String, String, String, String, boolean,
-     * GenerateOptions, Boolean, Boolean, Integer)}。</p>
+     * GenerateOptions, Boolean, Boolean, Integer, ModelHttpEgress)}。</p>
      */
     public static Model build(String provider, String modelName, String apiKey, String baseUrl,
                               boolean stream, GenerateOptions options,
-                              Boolean enableSearch, Boolean enableThinking) {
+                              Boolean enableSearch, Boolean enableThinking,
+                              ModelHttpEgress egress) {
         return build(provider, modelName, apiKey, baseUrl, stream, options,
-            enableSearch, enableThinking, null);
+            enableSearch, enableThinking, null, egress);
     }
 
     /**
@@ -70,26 +71,27 @@ public final class ChatModelFactory {
      * @param enableSearch      DashScope 联网搜索（仅 dashscope 生效，可空）
      * @param enableThinking    DashScope 深度思考（仅 dashscope 生效，可空）
      * @param contextWindowSize 权威上下文窗口（可空；空或非正数则回落框架推断）
+     * @param egress            出站方式（必传）：端点来自 yml 用部署可信，来自后台或热配置必须受策略约束
      */
     public static Model build(String provider, String modelName, String apiKey, String baseUrl,
                               boolean stream, GenerateOptions options,
                               Boolean enableSearch, Boolean enableThinking,
-                              Integer contextWindowSize) {
+                              Integer contextWindowSize, ModelHttpEgress egress) {
         String p = provider == null ? ModelProviders.DASHSCOPE : provider.toLowerCase();
         boolean declaredWindow = contextWindowSize != null && contextWindowSize > 0;
         switch (p) {
             case ModelProviders.GLM:
                 return openAiCompatible(modelName, apiKey, baseUrl, stream, options,
-                    contextWindowSize, new GLMFormatter(), ModelProviders.DefaultBaseUrls.GLM);
+                    contextWindowSize, new GLMFormatter(), ModelProviders.DefaultBaseUrls.GLM, egress);
             case ModelProviders.DEEPSEEK:
                 return openAiCompatible(modelName, apiKey, baseUrl, stream, options,
-                    contextWindowSize, new DeepSeekFormatter(), ModelProviders.DefaultBaseUrls.DEEPSEEK);
+                    contextWindowSize, new DeepSeekFormatter(), ModelProviders.DefaultBaseUrls.DEEPSEEK, egress);
             case ModelProviders.KIMI:
                 return openAiCompatible(modelName, apiKey, baseUrl, stream, options,
-                    contextWindowSize, new KimiFormatter(), ModelProviders.DefaultBaseUrls.KIMI);
+                    contextWindowSize, new KimiFormatter(), ModelProviders.DefaultBaseUrls.KIMI, egress);
             case ModelProviders.MINIMAX:
                 return openAiCompatible(modelName, apiKey, baseUrl, stream, options,
-                    contextWindowSize, new MiniMaxFormatter(), ModelProviders.DefaultBaseUrls.MINIMAX);
+                    contextWindowSize, new MiniMaxFormatter(), ModelProviders.DefaultBaseUrls.MINIMAX, egress);
             case ModelProviders.OPENAI: {
                 OpenAIChatModel.Builder b = OpenAIChatModel.builder()
                     .apiKey(apiKey).modelName(modelName).stream(stream).generateOptions(options);
@@ -98,6 +100,9 @@ public final class ChatModelFactory {
                 }
                 if (StringUtils.hasText(baseUrl)) {
                     b.baseUrl(baseUrl);
+                }
+                if (egress.isGoverned()) {
+                    b.httpTransport(egress.newTransport());
                 }
                 return b.build();
             }
@@ -110,7 +115,9 @@ public final class ChatModelFactory {
                 if (StringUtils.hasText(baseUrl)) {
                     b.baseUrl(baseUrl);
                 }
-                return b.build();
+                AnthropicChatModel model = b.build();
+                return egress.isGoverned()
+                    ? VendorSdkHttpClients.restrict(model, apiKey, baseUrl, egress) : model;
             }
             case ModelProviders.GEMINI: {
                 // 注意：Gemini 需额外引入 google-genai 依赖
@@ -122,7 +129,8 @@ public final class ChatModelFactory {
                 if (StringUtils.hasText(baseUrl)) {
                     b.baseUrl(baseUrl);
                 }
-                return b.build();
+                GeminiChatModel model = b.build();
+                return egress.isGoverned() ? VendorSdkHttpClients.restrict(model, egress) : model;
             }
             case ModelProviders.OLLAMA: {
                 // Ollama 本地私有化，默认 localhost:11434。
@@ -144,6 +152,9 @@ public final class ChatModelFactory {
                 if (StringUtils.hasText(baseUrl)) {
                     b.baseUrl(baseUrl);
                 }
+                if (egress.isGoverned()) {
+                    b.httpTransport(egress.newTransport());
+                }
                 return b.build();
             }
             default: {
@@ -160,6 +171,9 @@ public final class ChatModelFactory {
                 }
                 if (enableThinking != null) {
                     b.enableThinking(enableThinking);
+                }
+                if (egress.isGoverned()) {
+                    b.httpTransport(egress.newTransport());
                 }
                 return b.build();
             }
@@ -218,7 +232,7 @@ public final class ChatModelFactory {
                                           boolean stream, GenerateOptions options,
                                           Integer contextWindowSize,
                                           Formatter<OpenAIMessage, OpenAIResponse, OpenAIRequest> formatter,
-                                          String defaultBaseUrl) {
+                                          String defaultBaseUrl, ModelHttpEgress egress) {
         OpenAIChatModel.Builder b = OpenAIChatModel.builder()
             .apiKey(apiKey).modelName(modelName).stream(stream)
             .generateOptions(options)
@@ -228,6 +242,9 @@ public final class ChatModelFactory {
         }
         // 配置优先：自建网关、代理、私有化部署都靠 base-url 覆盖官方端点
         b.baseUrl(StringUtils.hasText(baseUrl) ? baseUrl : defaultBaseUrl);
+        if (egress.isGoverned()) {
+            b.httpTransport(egress.newTransport());
+        }
         return b.build();
     }
 }

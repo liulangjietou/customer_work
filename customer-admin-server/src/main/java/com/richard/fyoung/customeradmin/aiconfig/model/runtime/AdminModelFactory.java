@@ -10,6 +10,7 @@ import com.richard.fyoung.customerwork.core.model.ChatModelProber;
 import com.richard.fyoung.customerwork.core.model.attribution.AttributedModel;
 import com.richard.fyoung.customerwork.core.model.attribution.ModelCallAttribution;
 import com.richard.fyoung.customerwork.infra.config.ChatModelFactory;
+import com.richard.fyoung.customerwork.infra.config.ModelHttpEgress;
 import com.richard.fyoung.customerwork.safety.security.ModelEndpointPolicy;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
@@ -38,6 +39,7 @@ public class AdminModelFactory {
 
     private final ChatModelProber prober;
     private final ModelEndpointPolicy endpointPolicy;
+    private final ModelHttpEgress modelEgress;
     private final ModelPriceService modelPriceService;
     private final ModelConfigAccess modelConfigAccess;
     private final ModelAssetService modelAssetService;
@@ -94,6 +96,7 @@ public class AdminModelFactory {
                       ModelAssetService modelAssetService) {
         this.prober = prober;
         this.endpointPolicy = endpointPolicy;
+        this.modelEgress = ModelHttpEgress.governedBy(endpointPolicy);
         this.modelPriceService = modelPriceService;
         this.modelConfigAccess = modelConfigAccess;
         this.modelAssetService = modelAssetService;
@@ -118,7 +121,7 @@ public class AdminModelFactory {
      * <p>各厂商全部走框架原生 ChatModel（由 {@link ChatModelFactory} 统一构建）；未知 provider 由
      * {@link ModelProvider#of} fast fail，不会落到工厂的默认厂商分支。高级生成参数（温度/maxTokens）
      * 交给模型默认值，与 {@code ModelSaveRequest} 不暴露调参保持一致。构建前会重新校验当次运行时
-     * baseUrl，阻断已发布配置绕过保存期校验；该校验不替代厂商 SDK 自身连接阶段的 DNS 与重定向控制。</p>
+     * baseUrl，阻断已发布配置绕过保存期校验；推理请求的 DNS 与重定向再由 {@link ModelHttpEgress} 在连接层约束。</p>
      */
     public Model buildModel(String provider, String baseUrl, String apiKey, String modelName) {
         return buildModelWithWindow(provider, baseUrl, apiKey, modelName, null);
@@ -141,7 +144,7 @@ public class AdminModelFactory {
         String validatedBaseUrl = endpointPolicy.validateAndNormalizeBaseUrl(baseUrl);
         return ChatModelFactory.build(p.getCode(), modelName, apiKey, validatedBaseUrl, true,
             GenerateOptions.builder().build(), null, null,
-            effectiveContextWindow(p, modelName, contextWindowSize));
+            effectiveContextWindow(p, modelName, contextWindowSize), modelEgress);
     }
 
     /**
