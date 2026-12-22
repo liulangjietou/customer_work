@@ -67,6 +67,7 @@ class AfterSalesToolsApprovalTest {
     void backendCompletesAfterToolReturnsAndBothThreadsKeepTheirOwnContext() throws Exception {
         var backend = mock(AfterSalesBackend.class);
         var backendReply = new CompletableFuture<String>();
+        when(backend.submitRefundApplication("O1", "9.00", "测试")).thenCallRealMethod();
         when(backend.submitRefund("O1", "9.00", "测试")).thenReturn(Mono.fromFuture(backendReply));
         var service = new PendingApprovalService();
         var tools = new AfterSalesTools(backend, service, "session-A");

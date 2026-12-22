@@ -26,9 +26,21 @@ public class InvoiceRequestDO {
     /** 发票抬头。 */
     private String invoiceTitle;
 
-    /** 状态：PENDING/ISSUED。 */
+    /** 状态，取值见 {@code AfterSalesStatuses}。 */
     private String status;
 
     /** 创建时间戳（毫秒）。 */
     private long createdAtMs;
+
+    /** 发票号码（开具后登记）。 */
+    private String invoiceNo;
+
+    /** 处理人。 */
+    private String operator;
+
+    /** 处理说明。 */
+    private String handleNote;
+
+    /** 处理时间戳（毫秒，0=未处理）。 */
+    private long handledAtMs;
 }

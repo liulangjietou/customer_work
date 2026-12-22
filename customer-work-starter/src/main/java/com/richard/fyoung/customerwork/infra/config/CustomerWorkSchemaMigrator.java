@@ -52,6 +52,7 @@ public class CustomerWorkSchemaMigrator implements InitializingBean {
     private static final String KNOWLEDGE_PROJECTION_ACCESS_MIRROR_VERSION = "28";
     private static final String KNOWLEDGE_PUBLICATION_MIRROR_VERSION = "29";
     private static final String SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION = "30";
+    private static final String AFTER_SALES_DESK_MIRROR_VERSION = "31";
 
     /** 两库 CREATE DATABASE 声明的排序规则，V22 起全部 cw_* 表对齐于此。 */
     private static final String TARGET_COLLATION = "utf8mb4_unicode_ci";
@@ -279,8 +280,13 @@ public class CustomerWorkSchemaMigrator implements InitializingBean {
                     + "AND table_name='cw_sensitive_word' AND column_name='tenant_id' "
                     + "AND data_type='varchar' AND character_maximum_length=64 "
                     + "AND collation_name='utf8mb4_bin' AND is_nullable='NO' AND column_default='default'");
-            return exactWordTenantMirror ? SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION
-                : KNOWLEDGE_PUBLICATION_MIRROR_VERSION;
+            if (!exactWordTenantMirror) return KNOWLEDGE_PUBLICATION_MIRROR_VERSION;
+            // V31 三张表各由一条 ALTER 完成，任一缺失都重跑（脚本逐表判断，已完成的会跳过）。
+            boolean afterSalesDeskMirror = columnExists(connection, "cw_approval", "refund_no")
+                && columnExists(connection, "cw_refund", "handled_at_ms")
+                && columnExists(connection, "cw_invoice_request", "handled_at_ms");
+            return afterSalesDeskMirror ? AFTER_SALES_DESK_MIRROR_VERSION
+                : SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION;
         }
     }
 

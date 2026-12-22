@@ -75,9 +75,12 @@ CREATE TABLE IF NOT EXISTS `cw_approval` (
     `execution_status`          VARCHAR(24) DEFAULT 'NOT_APPLICABLE' COMMENT '下游执行状态',
     `execution_failure_reason`  TEXT COMMENT '下游执行失败原因',
     `execution_attempts`        INT DEFAULT 0 COMMENT '下游执行尝试次数',
+    `refund_no`                 VARCHAR(64) NULL COMMENT '关联售后工单号（cw_refund.refund_no）',
+    `reminded_at_ms`            BIGINT NOT NULL DEFAULT 0 COMMENT '超时提醒发出时间（0=未提醒）',
     INDEX `idx_approval_status` (`status`),
     INDEX `idx_approval_created` (`created_at_ms`),
-    INDEX `idx_approval_tenant` (`tenant_id`)
+    INDEX `idx_approval_tenant` (`tenant_id`),
+    INDEX `idx_approval_refund` (`tenant_id`, `refund_no`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- =============================================================================
@@ -428,13 +431,17 @@ CREATE TABLE IF NOT EXISTS `cw_refund` (
     `refund_no`      VARCHAR(64) PRIMARY KEY COMMENT '售后工单号',
     `order_id`       VARCHAR(32) NOT NULL COMMENT '关联订单号',
     `type`           VARCHAR(16) NOT NULL COMMENT '类型：REFUND/RETURN/EXCHANGE',
-    `status`         VARCHAR(16) NOT NULL COMMENT '状态：PENDING/APPROVED/DENIED',
+    `status`         VARCHAR(16) NOT NULL COMMENT '状态：PENDING/APPROVED/DENIED/COMPLETED',
     `amount`         DECIMAL(10,2) COMMENT '退款金额（退货/换货可空）',
     `reason`         VARCHAR(500) COMMENT '诉求原因',
     `new_spec`       VARCHAR(128) COMMENT '换货目标规格',
     `created_at_ms`  BIGINT NOT NULL COMMENT '创建时间戳（毫秒）',
+    `operator`       VARCHAR(64) NULL COMMENT '最近处理人',
+    `handle_note`    VARCHAR(500) NULL COMMENT '最近处理说明',
+    `handled_at_ms`  BIGINT NOT NULL DEFAULT 0 COMMENT '最近处理时间戳（毫秒，0=未处理）',
     INDEX `idx_refund_order` (`order_id`, `created_at_ms`),
-    INDEX `idx_refund_tenant` (`tenant_id`)
+    INDEX `idx_refund_tenant` (`tenant_id`),
+    INDEX `idx_refund_desk` (`tenant_id`, `status`, `created_at_ms`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO `cw_refund` (`tenant_id`, `refund_no`, `order_id`, `type`, `status`, `amount`, `reason`, `new_spec`, `created_at_ms`) VALUES
@@ -446,10 +453,15 @@ CREATE TABLE IF NOT EXISTS `cw_invoice_request` (
     `id`             BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '发票申请自增主键',
     `order_id`       VARCHAR(32) NOT NULL COMMENT '关联订单号',
     `invoice_title`  VARCHAR(255) NOT NULL COMMENT '发票抬头',
-    `status`         VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING/ISSUED',
+    `status`         VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING/ISSUED/REJECTED',
     `created_at_ms`  BIGINT NOT NULL COMMENT '创建时间戳（毫秒）',
+    `invoice_no`     VARCHAR(64) NULL COMMENT '发票号码（开具后登记）',
+    `operator`       VARCHAR(64) NULL COMMENT '处理人',
+    `handle_note`    VARCHAR(500) NULL COMMENT '处理说明',
+    `handled_at_ms`  BIGINT NOT NULL DEFAULT 0 COMMENT '处理时间戳（毫秒，0=未处理）',
     INDEX `idx_invoice_order` (`order_id`, `created_at_ms`),
-    INDEX `idx_invoice_request_tenant` (`tenant_id`)
+    INDEX `idx_invoice_request_tenant` (`tenant_id`),
+    INDEX `idx_invoice_desk` (`tenant_id`, `status`, `created_at_ms`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 会员表（cw_member）：JdbcMemberBackend 演示表。种子 U-demo-1 与 Mock 数据一致（黄金会员/积分 1280）。

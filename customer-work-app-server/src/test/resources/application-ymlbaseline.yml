@@ -231,11 +231,12 @@ customer-work:
     guarded-tools:
       - submitRefund
     # 审批超时（秒）：PENDING 超过该时间未决策自动处理；<=0 禁用超时巡检
-    timeout-seconds: 0
+    timeout-seconds: 14400
     # 超时动作：escalate（升级转人工）| deny（自动拒绝）
     timeout-action: escalate
     # 审批存储模式：memory（进程内，默认）| jdbc（数据库持久化，重启不丢）
-    store-mode: memory
+    store-mode: jdbc
+    notify-target: ''
   fact-log:
     # 三层记忆第三层：只追加事实日志（可审计、跨会话），落库 cw_fact_log
     enabled: true

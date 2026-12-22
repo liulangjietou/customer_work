@@ -1,5 +1,9 @@
 package com.richard.fyoung.customerwork.capability.approval;
 
+import com.richard.fyoung.customerwork.core.common.PageResult;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
+
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -46,6 +50,37 @@ public interface ApprovalStore {
 
     /** 把崩溃遗留且已超时的执行租约转为可重试失败态。 */
     int recoverStuckExecutions(long startedBeforeMs);
+
+    /** 按关联售后工单号查找；同一工单至多一张审批单。 */
+    default Optional<ApprovalRequest> findByRefundNo(String refundNo) {
+        return refundNo == null ? Optional.empty()
+            : findAll().stream().filter(request -> refundNo.equals(request.getRefundNo())).findFirst();
+    }
+
+    /** 按状态与订单号分页（均可为 null），新单在前。 */
+    default PageResult<ApprovalRequest> page(ApprovalStatus status, String orderId, int page, int size) {
+        List<ApprovalRequest> matched = findAll().stream()
+            .filter(request -> status == null || request.getStatus() == status)
+            .filter(request -> orderId == null || orderId.equals(request.getOrderId()))
+            .sorted(Comparator.comparingLong(ApprovalRequest::getCreatedAtMs).reversed()
+                .thenComparing(ApprovalRequest::getId, Comparator.reverseOrder()))
+            .toList();
+        return new PageResult<>(matched.size(),
+            matched.stream().skip((long) (page - 1) * size).limit(size).toList());
+    }
+
+    /**
+     * 原子取得一次超时提醒资格，保证每张审批单只提醒一次。
+     * 默认不提醒：自定义存储没有记录能力时，宁可只留日志也不能每轮巡检都重复打扰。
+     */
+    default boolean claimReminder(String id, long remindedAtMs) {
+        return false;
+    }
+
+    /** 仍有单据需要巡检的租户，巡检没有请求身份，据此逐个恢复上下文；不区分租户的存储归入默认租户。 */
+    default List<String> activeTenants() {
+        return List.of(TenantContext.DEFAULT);
+    }
 
     /** 删除审批单（仅用于管理/清理，不改变业务状态机）。 */
     void delete(String id);

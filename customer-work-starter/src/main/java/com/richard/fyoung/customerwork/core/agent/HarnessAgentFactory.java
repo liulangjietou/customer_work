@@ -153,7 +153,7 @@ public class HarnessAgentFactory {
 
         // 子智能体：把专家 Agent 注册为 HarnessAgent 的 subagent
         if (cfg.getSubagent().isEnabled()) {
-            for (ReActAgent expert : multiAgentOrchestrator.buildSpecialists()) {
+            for (ReActAgent expert : multiAgentOrchestrator.buildSpecialists(sessionId)) {
                 builder.subagentFactory(expert.getName(), id -> expert);
             }
             log.info("[Harness] subagents registered: order/after-sales/knowledge experts");
