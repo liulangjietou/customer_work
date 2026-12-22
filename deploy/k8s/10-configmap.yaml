@@ -27,8 +27,16 @@ data:
   ADMIN_REDIS_HOST: "redis.customer-work.svc.cluster.local"
   ADMIN_REDIS_PORT: "6379"
   CW_BASE_URL: "http://customer-work-app:8080"
-  # 浏览器直连地址，部署前必须替换成网关实际暴露的 wss 地址；prod 门禁会拒绝占位符。
+  # 浏览器直连地址。后台站点已把 /ws/agent 转发到 app-server，填后台域名即可（见 70-ingress.yaml）；
+  # prod 门禁会拒绝占位符。
   CW_WS_URL: "wss://REPLACE_ME/ws/agent"
+  # 客服知识来源：managed 使用后台「知识库 → 版本记录」发布的版本；memory / simple 会被 prod 门禁拒绝。
+  RAG_PROVIDER: "managed"
+  # 模型出站白名单（逗号分隔的 host）。两个服务各查一次，接入其它厂商时两处一起加。
+  CUSTOMER_WORK_MODEL_EGRESS_ALLOWED_HOSTS: "dashscope.aliyuncs.com"
+  ADMIN_MODEL_EGRESS_ALLOWED_HOSTS: "dashscope.aliyuncs.com"
+  # 自助注册依赖发信能力，开启前要先配好 ADMIN_MAIL_*；关闭时由管理员建账号。
+  ADMIN_REGISTRATION_SELF_SERVICE: "false"
   # K8s 清单未提供可信代码隔离运行时，先关闭执行面；接入独立沙箱后改为 docker。
   ADMIN_SANDBOX_MODE: "disabled"
 
@@ -101,17 +109,18 @@ data:
   # ---- 多副本必须项 ----
   # 三个进程内实现切成 Redis 共享：不切就等于每个副本各有一份配额、各锁各的会话。
   # 详见 deploy/k8s/README.md「多副本的前提」。
-  CUSTOMER_WORK_DISTRIBUTED_COUNTERMODE: "redis"
-  CUSTOMER_WORK_DISTRIBUTED_SESSIONLOCKMODE: "redis"
+  CUSTOMER_WORK_DISTRIBUTED_COUNTER_MODE: "redis"
+  CUSTOMER_WORK_DISTRIBUTED_SESSION_LOCK_MODE: "redis"
+  # 定时巡检同一时刻只由一个副本执行，否则超时告警与自动流转会按副本数重复
+  CUSTOMER_WORK_DISTRIBUTED_SCHEDULER_LEASE_ENABLED: "true"
   # 会话锁的持有超时要显著大于单次对话的最长处理时间，否则长响应会在处理中途失去互斥保护
-  CUSTOMER_WORK_DISTRIBUTED_SESSIONLOCKLEASESECONDS: "120"
-  CUSTOMER_WORK_DISTRIBUTED_SESSIONLOCKWAITSECONDS: "10"
+  CUSTOMER_WORK_DISTRIBUTED_SESSION_LOCK_LEASE_SECONDS: "120"
+  CUSTOMER_WORK_DISTRIBUTED_SESSION_LOCK_WAIT_SECONDS: "10"
 
   # ---- 健康探针 ----
   # liveness/readiness 分离端点默认关闭，K8s 探针要用就得显式开
   MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
-  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info,metrics,prometheus"
 
   # ---- 优雅停机 ----
   # 必须小于 StatefulSet 的 terminationGracePeriodSeconds，否则处理中的对话会被 SIGKILL 打断
-  CUSTOMER_WORK_RUNTIME_SHUTDOWNTIMEOUTSECONDS: "30"
+  CUSTOMER_WORK_RUNTIME_SHUTDOWN_TIMEOUT_SECONDS: "30"

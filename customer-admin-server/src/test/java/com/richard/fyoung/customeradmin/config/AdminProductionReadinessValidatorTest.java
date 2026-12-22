@@ -1,5 +1,8 @@
 package com.richard.fyoung.customeradmin.config;
 
+import org.springframework.core.env.StandardEnvironment;
+import java.io.IOException;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -12,6 +15,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** admin 生产启动硬门禁单测。 */
 class AdminProductionReadinessValidatorTest {
+
+    /** 照着 K8s 清单填完占位符就应当能启动；清单漏配在集群里只表现为 Pod 反复重启。 */
+    @Test
+    void k8sManifests_shouldSatisfyProductionChecks() throws IOException {
+        StandardEnvironment environment = K8sManifestEnvironment.load(Map.of());
+
+        assertDoesNotThrow(() -> new AdminProductionReadinessValidator(environment).afterPropertiesSet());
+    }
 
     @Test
     void productionConfiguration_shouldPass_withRemoteDependenciesAndDisabledExecutionSurface() {

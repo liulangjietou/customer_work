@@ -48,6 +48,14 @@
   两条单测证明不了，靠 `managedToolkit_twoToolsInOneTurn_shouldRecordPerToolSegments`；关掉拆批的变异会让 2 条测试变红。
   `frameworkContract_sixArgCallToolsIsOverridable` 在框架改签名时报警，免得报表静默退回批次级。
 
+- 2026-12-22 部署清单与镜像（无迁移）：全模块 BUILD SUCCESS，starter 2388/6 skip、app-server 306、
+  customer-channel 82、admin 2291/1 skip、gateway 1，**合计 5068**（排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **给生产启动检查加一条，就要同步 `deploy/k8s`**：此前清单缺五项必填配置，照着部署两个后端都起不来；
+  `ProductionReadinessValidatorTest` / `AdminProductionReadinessValidatorTest` 现在直接拿清单跑启动检查；
+  ② **环境变量名要把连字符也写成下划线**（`counter-mode` → `COUNTER_MODE`），写成 `COUNTERMODE` 静默不生效；
+  ③ 前端镜像由 `Dockerfile.web` 统一构建，用户端站点只转发用户自己用到的接口——H5 新增后端路径时要同步
+  `docker/web/customer-work-app.conf.template`，漏了本地开发一切正常、部署后才 404。
+
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，
   **合计 5028**（排除 `RedisSessionPersistenceTest`，rebase 到含 #251/#252 的 main 之后实测）。本批次自身加 starter **+5**

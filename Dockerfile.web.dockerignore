@@ -1,0 +1,10 @@
+**
+!customer-admin-web/
+!customer-work-app/
+!docker/web/
+**/node_modules/
+**/dist/
+**/test-results/
+**/playwright-report/
+**/.env.local
+**/.env.*.local
