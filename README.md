@@ -6,7 +6,7 @@
 [![Java](https://img.shields.io/badge/Java-17%2B-orange.svg)](docs/新人必读.md)
 [![AgentScope](https://img.shields.io/badge/AgentScope-2.0.5-green.svg)](https://github.com/agentscope-ai/agentscope-java)
 [![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.2.5-6DB33F.svg)](https://spring.io/projects/spring-boot)
-[![MyBatis-Plus](https://img.shields.io/badge/MyBatis--Plus-3.5.7-0F766E.svg)](https://baomidou.com)
+[![MyBatis-Plus](https://img.shields.io/badge/MyBatis--Plus-3.5.17-0F766E.svg)](https://baomidou.com)
 [![Sa-Token](https://img.shields.io/badge/Sa--Token-1.39.0-FF5C5C.svg)](https://sa-token.cc)
 [![Vue](https://img.shields.io/badge/Vue-3-41B883.svg)](https://vuejs.org)
 [![Element Plus](https://img.shields.io/badge/Element_Plus-2-409EFF.svg)](https://element-plus.org)
@@ -414,7 +414,7 @@ stateDiagram-v2
 ### 5.1 环境要求
 
 - JDK 17；Maven 3.9 推荐。
-- Node.js 24 推荐；最低需满足 Vite 8 的 `^20.19.0 || >=22.12.0`。
+- Node.js 24 推荐；低于 24.15 时 `npm ci` 会对部分开发依赖给出版本警告。
 - Docker Engine 与 `docker compose` v2 兼容 CLI。
 - 真实百炼 `DASHSCOPE_API_KEY`；`.env` 只会被 Compose 自动读取，本地 Maven / IDE 启动仍需显式注入环境变量。
 

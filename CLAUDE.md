@@ -38,6 +38,20 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-22 依赖升级（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：MyBatis-Plus 3.5.17、nacos-client 3.2.3、
+  jacoco 0.8.15、两个前端与 GitHub Actions。全模块 BUILD SUCCESS，starter 2429/2 skip、app-server 319、
+  customer-channel 94、admin 2322/1 skip、gateway 1，**合计 5165**（排除 `RedisSessionPersistenceTest`；
+  本机起了 Nacos，相关门控用例真跑，故跳过数少于往批）。四条约定：
+  ① **Mapper 的 `default` 方法调用带 `@InterceptorIgnore` 的方法时，自身也必须标注**：新版执行默认方法期间会放入
+  该方法自己的忽略策略，没标注就是空策略，内层标注随之失效且不报错。`MapperInterceptorIgnoreContractTest` 守着；
+  外层已在 `CrossTenantOperations` 里的不受影响；
+  ② **SQL 解析器刻意用 `mybatis-plus-jsqlparser-4.9`**：租户过滤与数据权限都靠它改写 SQL，换 5.x 要改
+  `DataScopeInnerInterceptor` 并重新验证改写结果，不要顺手升；
+  ③ `in(...)` 改为立即解析列名，不起容器的单测要先 `TableInfoHelper.initTableInfo`；自定义 Mapper 方法不能与
+  新增的基类方法重名（`selectByIds` 因此改名 `selectForCurrentTenant`）；
+  ④ **暂不升**：Spring Boot 4 与 springdoc 3（需整体迁移）、JDK 24/26（基线是 17）、TypeScript 7（vue-tsc 不支持），
+  已在 `.github/dependabot.yml` 忽略，条件具备后删掉对应项。
+
 - 2026-12-22 清理死代码与补齐告警（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
   starter 2427/6 skip、app-server 319、customer-channel 94、admin 2322/1 skip、gateway 1，**合计 5163**
   （排除 `RedisSessionPersistenceTest`；条数减少来自随死代码一起删除的专属用例）。三条经验：

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 依赖升级
+
+- 后端：MyBatis-Plus 3.5.17（SQL 解析器保持 4.9）、nacos-client 3.2.3、jacoco 0.8.15。
+- 前端：Vite 8.4、vue-router 5、pinia 4、axios 1.22、Element Plus 2.14.10 等；GitHub Actions 升到当前大版本。
+- 暂不升级：Spring Boot 4 与 springdoc 3（需整体迁移）、JDK 24/26（项目基线是 17）、TypeScript 7（vue-tsc 尚不支持）。
+
 ### 清理与监控
 
 - 新增 5 条告警：无依据的资金承诺、会话状态写入冲突、频繁达到推理上限、租户配额触顶、会诊专家失败率过高；
