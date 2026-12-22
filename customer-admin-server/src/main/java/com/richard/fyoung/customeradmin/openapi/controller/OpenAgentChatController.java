@@ -2,8 +2,11 @@ package com.richard.fyoung.customeradmin.openapi.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.openapi.dto.OpenChatRequest;
+import com.richard.fyoung.customeradmin.openapi.dto.OpenImageChatRequest;
+import com.richard.fyoung.customeradmin.openapi.service.OpenChannelImageService;
 import com.richard.fyoung.customeradmin.openapi.service.OpenChannelService;
 import com.richard.fyoung.customeradmin.workspace.chat.dto.ChatNodeKind;
+import com.richard.fyoung.customeradmin.workspace.chat.dto.ChatStreamChunk;
 import com.richard.fyoung.customeradmin.workspace.chat.service.ChatService;
 import com.richard.fyoung.customerwork.core.constant.OpenApiProtocol;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
@@ -19,12 +22,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import reactor.core.publisher.Flux;
+
+import java.util.function.Supplier;
 
 /**
  * 开放 API - 智能体对话（SSE）：供 customer-channel 模块把渠道消息转发给绑定的工作区智能体。
@@ -55,15 +63,39 @@ public class OpenAgentChatController {
 
     private final ChatService chatService;
     private final OpenChannelService openChannelService;
+    private final OpenChannelImageService imageService;
 
-    public OpenAgentChatController(ChatService chatService, OpenChannelService openChannelService) {
+    public OpenAgentChatController(ChatService chatService, OpenChannelService openChannelService,
+                                   OpenChannelImageService imageService) {
         this.chatService = chatService;
+        this.imageService = imageService;
         this.openChannelService = openChannelService;
     }
 
     @PostMapping(value = "/{agentCode}/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chat(@PathVariable String agentCode,
                                               @Valid @RequestBody OpenChatRequest request) {
+        return stream(agentCode, request, () -> chatService.chatStreamForChannel(
+            agentCode, request.sessionId(), request.message(), request.channelType()));
+    }
+
+    /** 图片对话：先通过与文本对话相同的归属校验，再识别图片，回复的事件格式一致。 */
+    @PostMapping(value = "/{agentCode}/chat/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+        produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> chatWithImage(@PathVariable String agentCode,
+                                                       @Valid @ModelAttribute OpenImageChatRequest form,
+                                                       @RequestPart("file") MultipartFile file) {
+        OpenChatRequest request = form.toChatRequest();
+        return stream(agentCode, request, () -> {
+            OpenChannelImageService.ImageMessage message = imageService.accept(agentCode, request, file);
+            return chatService.chatStreamForChannel(agentCode, request.sessionId(), message.text(),
+                request.channelType(), message.attachmentIds());
+        });
+    }
+
+    /** 校验归属、恢复调用上下文并把回答转成 SSE；{@code answer} 只会在校验通过后执行。 */
+    private Flux<ServerSentEvent<String>> stream(String agentCode, OpenChatRequest request,
+                                                 Supplier<Flux<ChatStreamChunk>> answer) {
         // MVC 拦截器在线程释放前先捕获可信凭据解析出的租户，订阅和异步模型链路再从 Reactor Context 恢复。
         String tenantId = TenantContext.get();
         QuotaSubject quotaSubject = QuotaSubjectContext.get();
@@ -84,8 +116,7 @@ public class OpenAgentChatController {
                         openChannelService.requireChatAuthorized(
                             agentCode, request.channelType(), request.appKey(),
                             request.externalUserId(), request.sessionId());
-                        return chatService.chatStreamForChannel(
-                            agentCode, request.sessionId(), request.message(), request.channelType());
+                        return answer.get();
                     }))))
             .filter(chunk -> chunk.kind() == ChatNodeKind.ANSWER)
             .map(chunk -> ServerSentEvent.<String>builder().event(OpenApiProtocol.SSE_EVENT_MESSAGE).data(jsonString(chunk.text())).build());

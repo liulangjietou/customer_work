@@ -107,7 +107,7 @@ class ChannelRobotServiceTest {
 
     @Test
     void create_shouldThrowParamInvalid_whenChannelTypeUnsupported() {
-        BizException ex = assertThrows(BizException.class, () -> service.create(request("wecom", PLAIN_SECRET)));
+        BizException ex = assertThrows(BizException.class, () -> service.create(request("feishu", PLAIN_SECRET)));
         assertEquals(ResultCode.PARAM_INVALID, ex.getResultCode());
     }
 
@@ -233,6 +233,34 @@ class ChannelRobotServiceTest {
         assertEquals(ResultCode.PARAM_MISSING, missing.getResultCode());
         assertEquals(ResultCode.PARAM_INVALID, invalid.getResultCode());
         verify(robotMapper, never()).insert(any(AiChannelRobot.class));
+    }
+
+    @Test
+    void createWeComShouldAlwaysUseEncryptedCallback() {
+        mockEnabledAgent();
+        when(robotMapper.exists(any())).thenReturn(false);
+
+        service.create(weCom("ww01:1000002", "plaintext", ENCODING_AES_KEY));
+
+        ArgumentCaptor<AiChannelRobot> captor = ArgumentCaptor.forClass(AiChannelRobot.class);
+        verify(robotMapper).insert(captor.capture());
+        assertEquals("safe", captor.getValue().getCallbackMode());
+        assertEquals(ENCODING_AES_KEY, cryptoUtil.decrypt(captor.getValue().getEncodingAesKeyCipher()));
+        assertEquals(ResultCode.PARAM_MISSING, assertThrows(BizException.class,
+            () -> service.create(weCom("ww01:1000002", "plaintext", null))).getResultCode());
+    }
+
+    @Test
+    void createWeComShouldRejectAppKeyWithoutAgentId() {
+        for (String appKey : new String[] {"ww01", "ww01:", "ww01:abc"}) {
+            assertEquals(ResultCode.PARAM_INVALID, assertThrows(BizException.class,
+                () -> service.create(weCom(appKey, "safe", ENCODING_AES_KEY))).getResultCode());
+        }
+    }
+
+    private static ChannelRobotSaveRequest weCom(String appKey, String callbackMode, String encodingAesKey) {
+        return new ChannelRobotSaveRequest("wecom", "企微客服", appKey, PLAIN_SECRET,
+            "token-1", callbackMode, encodingAesKey, "agent-x", null, 1, "");
     }
 
     @Test

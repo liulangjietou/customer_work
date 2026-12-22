@@ -100,6 +100,8 @@ class SharedConstantAlignmentTest {
         "reason",
         // 微信渠道回调的应答体 vs Jev 调用指标的结果取值：一个是对方协议规定的字面，一个是监控维度
         "success",
+        // 微信 / 企业微信协议规定的图片消息类型 vs 后台菜单的图标类型取值
+        "image",
         // 工单 WS 事件帧的字段名 vs Jev 决策事件（后台时间线）的载荷字段名，两套协议各自演进
         "title",
         // 框架 todo_write 工具入参 schema 的字段名（由 TodoTools.TodoItem 定义）

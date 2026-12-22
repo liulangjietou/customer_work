@@ -15,6 +15,7 @@ import com.richard.fyoung.customeradmin.aiconfig.channelrobot.mapper.AiChannelRo
 import com.richard.fyoung.customeradmin.common.crypto.AesGcmCryptoUtil;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
+import com.richard.fyoung.customerwork.core.constant.ChannelTypes;
 import com.richard.fyoung.customerwork.core.constant.StatusFlags;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -59,7 +60,7 @@ public class ChannelRobotService {
     }
 
     public void create(ChannelRobotSaveRequest request) {
-        validateChannelType(request.channelType());
+        validateChannel(request);
         requireAgentEnabled(request.agentCode());
         requireAppKeyAvailable(request.channelType(), request.appKey(), null);
         if (!StringUtils.hasText(request.appSecret())) {
@@ -74,7 +75,7 @@ public class ChannelRobotService {
 
     public void update(Long id, ChannelRobotSaveRequest request) {
         AiChannelRobot robot = requireRobot(id);
-        validateChannelType(request.channelType());
+        validateChannel(request);
         requireAgentEnabled(request.agentCode());
         requireAppKeyAvailable(request.channelType(), request.appKey(), id);
         fillFromRequest(robot, request);
@@ -91,11 +92,14 @@ public class ChannelRobotService {
         robotMapper.deleteById(id);
     }
 
-    /** channelType 必须是已支持的渠道枚举（当前仅 dingtalk，wecom/wechat 预留未开放）。 */
-    private void validateChannelType(String channelType) {
-        ChannelType type = ChannelType.fromCode(channelType);
-        if (type == null || !type.isSupported()) {
-            throw new BizException(ResultCode.PARAM_INVALID, "暂不支持的渠道类型: " + channelType);
+    /** 渠道类型必须可识别；企业微信的 AppKey 还要带上应用编号，格式不对时渠道侧起不来连接器。 */
+    private void validateChannel(ChannelRobotSaveRequest request) {
+        ChannelType type = ChannelType.fromCode(request.channelType());
+        if (type == null) {
+            throw new BizException(ResultCode.PARAM_INVALID, "暂不支持的渠道类型: " + request.channelType());
+        }
+        if (type == ChannelType.WECOM && !request.appKey().matches(ChannelTypes.WECOM_APP_KEY_PATTERN)) {
+            throw new BizException(ResultCode.PARAM_INVALID, "企业微信 AppKey 格式应为 CorpID:AgentId");
         }
     }
 
@@ -137,15 +141,18 @@ public class ChannelRobotService {
 
     /** 微信安全模式密钥只在此处校验并加密，编辑留空沿用原密文。 */
     private void applyCallbackSecurity(AiChannelRobot robot, ChannelRobotSaveRequest request, boolean creating) {
-        if (!ChannelType.WECHAT.getCode().equals(request.channelType())) {
+        ChannelType type = ChannelType.fromCode(request.channelType());
+        if (type == ChannelType.DINGTALK) {
             robot.setCallbackMode(WeChatCallbackMode.PLAINTEXT.getCode());
             robot.setEncodingAesKeyCipher(null);
             return;
         }
         if (!StringUtils.hasText(request.robotCode())) {
-            throw new BizException(ResultCode.PARAM_MISSING, "微信回调 Token 不能为空");
+            throw new BizException(ResultCode.PARAM_MISSING, "回调 Token 不能为空");
         }
-        WeChatCallbackMode mode = resolveCallbackMode(request.callbackMode());
+        // 企业微信回调只有加密一种形式，不看请求里的模式
+        WeChatCallbackMode mode = type == ChannelType.WECOM
+            ? WeChatCallbackMode.SAFE : resolveCallbackMode(request.callbackMode());
         robot.setCallbackMode(mode.getCode());
         if (mode == WeChatCallbackMode.PLAINTEXT) {
             robot.setEncodingAesKeyCipher(null);

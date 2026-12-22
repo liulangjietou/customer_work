@@ -56,8 +56,10 @@ class WeChatCustomerMessageSenderTest {
 
     private WeChatCustomerMessageSender newSender() {
         WeChatAccessTokenClient tokenClient =
-            new WeChatAccessTokenClient(WebClients.builder().baseUrl(baseUrl).build());
-        return new WeChatCustomerMessageSender(WebClients.builder().baseUrl(baseUrl).build(), tokenClient);
+            new WeChatAccessTokenClient(
+                WeChatPlatform.OFFICIAL_ACCOUNT, WebClients.builder().baseUrl(baseUrl).build());
+        return new WeChatCustomerMessageSender(
+            new WeChatApiClient(WebClients.builder().baseUrl(baseUrl).build(), tokenClient));
     }
 
     @Test

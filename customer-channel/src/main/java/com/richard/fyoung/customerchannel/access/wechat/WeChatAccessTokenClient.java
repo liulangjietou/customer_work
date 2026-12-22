@@ -12,26 +12,27 @@ import java.util.concurrent.ConcurrentMap;
 /**
  * 微信 access_token 客户端（按 appId 缓存，提前 5 分钟刷新）。
  *
- * <p>{@code GET /cgi-bin/token?grant_type=client_credential&appid=&secret=} 换取 access_token。微信侧
+ * <p>公众号与企业微信共用，请求地址与参数差异见 {@link WeChatPlatform}。微信侧
  * access_token 有并发/频次限制且全局唯一，故按 appId 本地缓存复用，仅在缺失或临近过期时刷新；调用方
- * （客服消息发送）遇 40001/42001 可显式 {@link #forceRefresh} 强刷一次再重试。</p>
+ * （{@link WeChatApiClient}）遇令牌失效错误码可显式 {@link #forceRefresh} 强刷一次再重试。</p>
  * @author owlzhangfq@gmail.com
  */
 public class WeChatAccessTokenClient {
 
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
-    private static final String GRANT_TYPE = "client_credential";
 
+    private final WeChatPlatform platform;
     private final WebClient webClient;
     /** appId → 缓存的 token。 */
     private final ConcurrentMap<String, CachedToken> cache = new ConcurrentHashMap<>();
 
-    public WeChatAccessTokenClient() {
-        this(WebClients.builder().baseUrl(ChannelAccessConstants.WECHAT_API_BASE_URL).build());
+    public WeChatAccessTokenClient(WeChatPlatform platform) {
+        this(platform, WebClients.builder().baseUrl(platform.apiBaseUrl()).build());
     }
 
     /** 仅供测试注入自定义 baseUrl 的 WebClient。 */
-    WeChatAccessTokenClient(WebClient webClient) {
+    public WeChatAccessTokenClient(WeChatPlatform platform, WebClient webClient) {
+        this.platform = platform;
         this.webClient = webClient;
     }
 
@@ -67,10 +68,8 @@ public class WeChatAccessTokenClient {
     /** 无条件拉取并写缓存。 */
     private String fetchAndCache(String appId, String secret) {
         JsonNode root = webClient.get()
-            .uri(uri -> uri.path(ChannelAccessConstants.WECHAT_PATH_ACCESS_TOKEN)
-                .queryParam("grant_type", GRANT_TYPE)
-                .queryParam("appid", appId)
-                .queryParam("secret", secret)
+            .uri(uri -> uri.path(platform.tokenPath())
+                .queryParams(platform.tokenQuery(appId, secret))
                 .build())
             .retrieve()
             .bodyToMono(JsonNode.class)

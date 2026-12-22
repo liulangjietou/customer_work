@@ -4,7 +4,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * 微信连接器注册表（appId → 连接器）。
+ * 公众号与企业微信连接器注册表（AppKey → 连接器）。
  *
  * <p>微信是<b>入站回调</b>模型：{@link WeChatCallbackController} 收到某 appId 的回调后，要按 appId 找到
  * 对应的连接器来完成签名校验与消息分发。而连接器由 {@link WeChatConnectorFactory} 在
@@ -14,20 +14,20 @@ import java.util.concurrent.ConcurrentMap;
  */
 public class WeChatConnectorRegistry {
 
-    /** appId → 运行中的微信连接器。 */
-    private final ConcurrentMap<String, WeChatChannelConnector> connectors = new ConcurrentHashMap<>();
+    /** 机器人 AppKey → 运行中的连接器（公众号为 AppID，企业微信为 CorpID:AgentId，两者格式不会相同）。 */
+    private final ConcurrentMap<String, AbstractWeChatConnector> connectors = new ConcurrentHashMap<>();
 
-    void register(String appId, WeChatChannelConnector connector) {
+    void register(String appId, AbstractWeChatConnector connector) {
         connectors.put(appId, connector);
     }
 
     /** 仅当当前注册的正是该连接器实例时才注销（避免 restart 时新实例被旧实例的 stop 误删）。 */
-    void unregister(String appId, WeChatChannelConnector connector) {
+    void unregister(String appId, AbstractWeChatConnector connector) {
         connectors.remove(appId, connector);
     }
 
     /** 按 appId 查连接器，未注册返回 {@code null}。 */
-    public WeChatChannelConnector find(String appId) {
+    public AbstractWeChatConnector find(String appId) {
         return connectors.get(appId);
     }
 }

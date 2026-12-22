@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerchannel.access.model;
 
+import com.richard.fyoung.customerchannel.access.spi.ChannelImageSource;
+
 /**
  * 归一化的渠道入站消息（各平台连接器把原始消息解析成此结构，交给统一管道处理）。
  *
@@ -24,8 +26,16 @@ public class ChannelInboundMessage {
     /** 文本内容（非文本消息时为 null/空）。 */
     private final String content;
 
+    /** 用户发来的图片；没有图片时为 null。可与文本同时存在（钉钉图文消息）。 */
+    private final ChannelImageSource image;
+
     public ChannelInboundMessage(String channelType, String appKey, String agentCode, String sessionMode,
                                  String externalUserId, boolean text, String content) {
+        this(channelType, appKey, agentCode, sessionMode, externalUserId, text, content, null);
+    }
+
+    public ChannelInboundMessage(String channelType, String appKey, String agentCode, String sessionMode,
+                                 String externalUserId, boolean text, String content, ChannelImageSource image) {
         this.channelType = channelType;
         this.appKey = appKey;
         this.agentCode = agentCode;
@@ -33,6 +43,7 @@ public class ChannelInboundMessage {
         this.externalUserId = externalUserId;
         this.text = text;
         this.content = content;
+        this.image = image;
     }
 
     public String getChannelType() {
@@ -61,6 +72,10 @@ public class ChannelInboundMessage {
 
     public String getContent() {
         return content;
+    }
+
+    public ChannelImageSource getImage() {
+        return image;
     }
 
     /** 串行处理键：同一 (渠道+应用+用户) 的消息串行，等价于 sessionId 串行。 */

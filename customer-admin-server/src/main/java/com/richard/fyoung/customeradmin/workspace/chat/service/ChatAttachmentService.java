@@ -61,6 +61,12 @@ public class ChatAttachmentService {
      * @return 前端契约 DTO（含解析文本或失败原因）
      */
     public ChatAttachmentDTO parseAttachment(MultipartFile file, String channel, String sessionId, String agentCode) {
+        return parseAttachment(file, channel, sessionId, agentCode, currentUploader());
+    }
+
+    /** 上传者由调用方给出的重载：渠道用户没有后台登录态，归属取渠道主体摘要。 */
+    public ChatAttachmentDTO parseAttachment(MultipartFile file, String channel, String sessionId, String agentCode,
+                                             String uploader) {
         byte[] data;
         try {
             data = file.getBytes();
@@ -70,7 +76,6 @@ public class ChatAttachmentService {
             throw new BizException(ResultCode.PARAM_INVALID, "文件读取失败");
         }
 
-        String uploader = currentUploader();
         attachmentStore.bindAgentCode(agentCode);
         try {
             ChatAttachment attachment = attachmentParseService.parseAndStore(

@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * </ul>
  * @author owlzhangfq@gmail.com
  */
-final class WeChatTextFormatter {
+public final class WeChatTextFormatter {
 
     /** 链接：[文本](url) → 文本(url)。 */
     private static final Pattern LINK = Pattern.compile("\\[([^\\]]*)\\]\\(([^)]*)\\)");
@@ -35,7 +35,7 @@ final class WeChatTextFormatter {
     }
 
     /** 把标准 markdown 降级为微信可读的纯文本。 */
-    static String format(String raw) {
+    public static String format(String raw) {
         if (!StringUtils.hasText(raw)) {
             return "";
         }

@@ -13,6 +13,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -29,7 +32,7 @@ class WeChatChannelConnectorTest {
 
     private ChannelMessagePipeline pipeline;
     private WeChatConnectorRegistry registry;
-    private WeChatAccessTokenClient tokenClient;
+    private WeChatApiClient apiClient;
     private WeChatCustomerMessageSender sender;
     private WeChatChannelConnector connector;
 
@@ -37,11 +40,11 @@ class WeChatChannelConnectorTest {
     void setUp() {
         pipeline = mock(ChannelMessagePipeline.class);
         registry = new WeChatConnectorRegistry();
-        tokenClient = mock(WeChatAccessTokenClient.class);
+        apiClient = mock(WeChatApiClient.class);
         sender = mock(WeChatCustomerMessageSender.class);
         ChannelRobot robot = new ChannelRobot(1L, ChannelAccessConstants.CHANNEL_TYPE_WECHAT, "微信客服",
             APP_ID, SECRET, TOKEN, AGENT, ChannelAccessConstants.SESSION_MODE_CONTINUOUS, 100L);
-        connector = new WeChatChannelConnector(robot, pipeline, registry, tokenClient, sender);
+        connector = new WeChatChannelConnector(robot, pipeline, registry, apiClient, sender);
     }
 
     private WeChatXmlMessage textMessage(String content, String msgId) {
@@ -78,6 +81,28 @@ class WeChatChannelConnectorTest {
         // 回复器：markdown 降级为纯文本后经客服消息推送给 openid
         replyCaptor.getValue().send("**加粗**回复");
         verify(sender).send(eq(APP_ID), eq(SECRET), eq(OPENID), eq("加粗回复"));
+    }
+
+    @Test
+    void shouldLoadImageLazilyByMediaId() {
+        connector.dispatch(WeChatXmlMessage.parse("<xml><FromUserName>" + OPENID + "</FromUserName>"
+            + "<MsgType>image</MsgType><MediaId>media-1</MediaId><MsgId>9</MsgId></xml>"));
+
+        ArgumentCaptor<ChannelInboundMessage> captor = ArgumentCaptor.forClass(ChannelInboundMessage.class);
+        verify(pipeline).submit(captor.capture(), any());
+        verify(apiClient, never()).downloadMedia(any(), any(), any());
+
+        when(apiClient.downloadMedia(APP_ID, SECRET, "media-1"))
+            .thenReturn(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0});
+        assertEquals("image.jpg", captor.getValue().getImage().load().fileName());
+    }
+
+    @Test
+    void shouldIgnoreEventNotifications() {
+        connector.dispatch(WeChatXmlMessage.parse("<xml><FromUserName>" + OPENID + "</FromUserName>"
+            + "<MsgType>event</MsgType><Event>subscribe</Event></xml>"));
+
+        verify(pipeline, never()).submit(any(), any());
     }
 
     @Test
