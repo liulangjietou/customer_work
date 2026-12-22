@@ -2,19 +2,32 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.richard.fyoung.customerwork.tool.backend.mapper.KnowledgeMapper">
 
-    <!-- 正式查询与冻结快照共享匹配、排序和数量规则，保证候选不会无条件进入评测上下文。 -->
-    <sql id="recallFilter">
-        WHERE keyword COLLATE utf8mb4_unicode_ci LIKE CONCAT('%', #{q}, '%')
-           OR title COLLATE utf8mb4_unicode_ci LIKE CONCAT('%', #{q}, '%')
-           OR content COLLATE utf8mb4_unicode_ci LIKE CONCAT('%', #{q}, '%')
-        ORDER BY id ASC
-        LIMIT 5
+    <!-- 正式查询与冻结快照共用同一套匹配与排序，保证评测看到的命中结果与线上一致。 -->
+    <sql id="matchedTerms">
+        <foreach collection="terms" item="term" open="(" separator=" + " close=")">
+            CASE WHEN LOCATE(#{term}, CONCAT_WS(' ', keyword, title, content) COLLATE utf8mb4_unicode_ci) > 0
+                 THEN 1 ELSE 0 END
+        </foreach> AS matched_terms
     </sql>
 
-    <select id="search" resultType="com.richard.fyoung.customerwork.tool.backend.entity.KnowledgeDO">
-        SELECT *
+    <sql id="keywordTerms">
+        <foreach collection="terms" item="term" open="(" separator=" + " close=")">
+            CASE WHEN LOCATE(#{term}, keyword COLLATE utf8mb4_unicode_ci) > 0 THEN 1 ELSE 0 END
+        </foreach> AS keyword_terms
+    </sql>
+
+    <!-- 最终取舍在 KnowledgeRecallPolicy；这里只限制带回的候选数量，关键词沾边的优先 -->
+    <sql id="candidateFilter">
+        HAVING matched_terms > 0
+        ORDER BY keyword_terms DESC, matched_terms DESC, id ASC
+        LIMIT 100
+    </sql>
+
+    <select id="selectCandidates" resultType="com.richard.fyoung.customerwork.tool.backend.entity.KnowledgeCandidateDO">
+        SELECT id, keyword, title, content, source,
+               <include refid="matchedTerms" />, <include refid="keywordTerms" />
         FROM cw_knowledge
-        <include refid="recallFilter" />
+        <include refid="candidateFilter" />
     </select>
 
     <select id="snapshotForTenant" resultType="com.richard.fyoung.customerwork.tool.backend.entity.KnowledgeDO">
@@ -23,8 +36,12 @@
         ORDER BY id ASC
     </select>
 
-    <select id="searchSnapshot" resultType="com.richard.fyoung.customerwork.tool.backend.entity.KnowledgeDO">
-        SELECT id, keyword, title, content, source
+    <select id="selectSnapshotCandidates" resultType="com.richard.fyoung.customerwork.tool.backend.entity.KnowledgeCandidateDO">
+        SELECT id, keyword, title, content, source,
+               <choose>
+                   <when test="terms.isEmpty()">0 AS matched_terms, 0 AS keyword_terms</when>
+                   <otherwise><include refid="matchedTerms" />, <include refid="keywordTerms" /></otherwise>
+               </choose>
         FROM JSON_TABLE(#{snapshotJson}, '$[*]' COLUMNS (
             id BIGINT PATH '$.id' ERROR ON EMPTY ERROR ON ERROR,
             keyword VARCHAR(255) PATH '$.keyword' ERROR ON EMPTY ERROR ON ERROR,
@@ -32,6 +49,6 @@
             content TEXT PATH '$.content' ERROR ON EMPTY ERROR ON ERROR,
             source VARCHAR(255) PATH '$.source' NULL ON EMPTY ERROR ON ERROR
         )) AS frozen_knowledge
-        <include refid="recallFilter" />
+        <include refid="candidateFilter" />
     </select>
 </mapper>

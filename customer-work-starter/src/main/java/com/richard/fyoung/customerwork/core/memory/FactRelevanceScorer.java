@@ -1,7 +1,8 @@
 package com.richard.fyoung.customerwork.core.memory;
 
+import com.richard.fyoung.customerwork.core.support.QueryTerms;
+
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,20 +39,6 @@ import java.util.stream.Collectors;
  */
 final class FactRelevanceScorer {
 
-    /**
-     * 中文高频虚词。
-     *
-     * <p>刻意只收最高频的那些：停用词表越长，越容易把真正的关键词误杀
-     * （「号」在「手机尾号」里是关键信息）。这里的目标不是完整分词，
-     * 只是让虚词不再主导排序。</p>
-     */
-    private static final Set<String> STOP_WORDS = Set.of(
-        "的", "了", "是", "在", "我", "你", "他", "她", "它", "们",
-        "有", "和", "就", "不", "人", "都", "一", "上", "也", "很",
-        "到", "说", "要", "去", "会", "着", "没", "看", "好", "自",
-        "这", "那", "个", "吗", "呢", "吧", "啊", "把", "被", "给",
-        "什", "么", "怎", "样", "还", "能", "可", "以", "过", "呀");
-
     private FactRelevanceScorer() {
     }
 
@@ -67,7 +54,7 @@ final class FactRelevanceScorer {
         if (facts.isEmpty() || query == null || query.isBlank()) {
             return List.of();
         }
-        Set<String> queryGrams = meaningfulGrams(query);
+        Set<String> queryGrams = QueryTerms.extract(query);
         if (queryGrams.isEmpty()) {
             // 整句都是虚词（"是吗""这样啊"）：没有可匹配的信息，返回空而不是硬凑几条。
             // 硬凑的后果是把无关记忆塞进提示词，比不召回更糟
@@ -80,31 +67,6 @@ final class FactRelevanceScorer {
             .limit(Math.max(1, topK))
             .map(Map.Entry::getKey)
             .collect(Collectors.toList());
-    }
-
-    /**
-     * 提取查询里"带信息"的 bigram。
-     *
-     * <p>查询短到不足两个非空白字符时退回单字，且同样滤掉虚词——
-     * 用户真的只打了一个「退」字时，那个字就是全部线索。</p>
-     */
-    private static Set<String> meaningfulGrams(String query) {
-        String compact = query.replaceAll("\\s+", "");
-        Set<String> grams = new LinkedHashSet<>();
-        for (int i = 0; i + 1 < compact.length(); i++) {
-            String left = String.valueOf(compact.charAt(i));
-            String right = String.valueOf(compact.charAt(i + 1));
-            // 两个字都是虚词才丢弃：「耳机」保留，「的那」丢弃，
-            // 而「机型」这种一半虚词一半实词的仍然保留——宁可多留，不可误杀关键词
-            if (STOP_WORDS.contains(left) && STOP_WORDS.contains(right)) {
-                continue;
-            }
-            grams.add(left + right);
-        }
-        if (grams.isEmpty() && compact.length() == 1 && !STOP_WORDS.contains(compact)) {
-            grams.add(compact);
-        }
-        return grams;
     }
 
     /**
@@ -126,6 +88,6 @@ final class FactRelevanceScorer {
 
     /** 供测试观察分词结果，便于定位"为什么这条没召回"。 */
     static List<String> debugGrams(String query) {
-        return new ArrayList<>(meaningfulGrams(query));
+        return new ArrayList<>(QueryTerms.extract(query));
     }
 }
