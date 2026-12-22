@@ -50,7 +50,7 @@
         <!-- 多租户 ThreadLocal 跨线程传播（Reactor 自动上下文传播的 SPI 提供方）。
              spring-boot-dependencies(3.2.5) 不托管这个坐标，必须显式钉版本；取值与
              micrometer-observation:1.12.5 传递引入的版本一致，避免同一 classpath 上两个版本打架。 -->
-        <context-propagation.version>1.1.1</context-propagation.version>
+        <context-propagation.version>1.2.1</context-propagation.version>
     </properties>
 
     <dependencyManagement>
