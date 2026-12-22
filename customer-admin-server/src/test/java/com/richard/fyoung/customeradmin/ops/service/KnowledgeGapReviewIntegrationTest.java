@@ -222,7 +222,7 @@ class KnowledgeGapReviewIntegrationTest {
             var configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
             configuration.setMapUnderscoreToCamelCase(true);
             configuration.addMapper(com.richard.fyoung.customeradmin.improvement.mapper.ImprovementSignalMapper.class);
-            var factory = new com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean();
+            var factory = new com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean();
             factory.setDataSource(source); factory.setConfiguration(configuration);
             var mapper = new org.mybatis.spring.SqlSessionTemplate(factory.getObject()).getMapper(
                 com.richard.fyoung.customeradmin.improvement.mapper.ImprovementSignalMapper.class);

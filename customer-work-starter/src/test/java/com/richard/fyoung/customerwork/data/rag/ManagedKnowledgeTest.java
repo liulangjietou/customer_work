@@ -103,7 +103,7 @@ class ManagedKnowledgeTest {
         when(versions.selectList(any())).thenReturn(List.of(version(1L, 4)));
         when(chunks.selectPublicPartitions(1L)).thenReturn(List.of(10L));
         when(store.search(any())).thenReturn(List.of(new VectorMatch("100", partition, 0.92)));
-        when(chunks.selectByIds(any())).thenReturn(List.of(source));
+        when(chunks.selectForCurrentTenant(any())).thenReturn(List.of(source));
         var documents = new ManagedKnowledge(store, chunks, versions, embedding(4), List.of())
             .retrieve("退款", RetrieveConfig.builder().build()).block();
         assertTrue(documents.isEmpty(), "向量索引只是线索，正文必须仍属于本次公开范围：" + mismatch);
@@ -127,7 +127,7 @@ class ManagedKnowledgeTest {
         when(versionMapper.selectList(any())).thenReturn(List.of(version(1L, 4)));
         when(chunkMapper.selectPublicPartitions(1L)).thenReturn(List.of(10L));
         when(store.search(any())).thenReturn(List.of(new VectorMatch("100", "10", 0.92d)));
-        when(chunkMapper.selectByIds(any())).thenReturn(List.of(chunk(100L, "七天无理由从签收次日算起")));
+        when(chunkMapper.selectForCurrentTenant(any())).thenReturn(List.of(chunk(100L, "七天无理由从签收次日算起")));
 
         List<Document> docs = new ManagedKnowledge(store, chunkMapper, versionMapper,
             embedding(4), List.of()).retrieve("几天无理由", RetrieveConfig.builder().build()).block();

@@ -36,7 +36,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkDO> {
                                                   @Param("limit") int limit);
 
     /** 命中确定后按 id 回查正文。 */
-    default List<KnowledgeChunkDO> selectByIds(Collection<Long> ids) {
+    default List<KnowledgeChunkDO> selectForCurrentTenant(Collection<Long> ids) {
         return selectByIdsForTenant(TenantContext.require(), ids);
     }
 

@@ -119,7 +119,7 @@ class KnowledgePublicProjectionIntegrationTest {
             () -> assertTrue(chunks.selectPublicPartitions(91L).isEmpty(), "没有可读版本不能成为检索分区"),
             () -> assertTrue(chunks.selectVectorsByPartitions(91L, List.of(9100L), 0L, 10).isEmpty(),
                 "撤权后的旧分区不能继续参与打分"),
-            () -> assertTrue(chunks.selectByIds(List.of(910L)).isEmpty(), "迟到的向量命中不能绕过版本门禁读取正文")
+            () -> assertTrue(chunks.selectForCurrentTenant(List.of(910L)).isEmpty(), "迟到的向量命中不能绕过版本门禁读取正文")
         ));
     }
 
@@ -135,7 +135,7 @@ class KnowledgePublicProjectionIntegrationTest {
             jdbc.update("UPDATE cw_knowledge_version SET access_status='READY' WHERE kb_version_id=92");
             assertEquals(List.of(9200L), chunks.selectPublicPartitions(92L));
             assertEquals(1, chunks.selectVectorsByPartitions(92L, List.of(9200L), 0L, 10).size());
-            assertEquals(1, chunks.selectByIds(List.of(920L)).size());
+            assertEquals(1, chunks.selectForCurrentTenant(List.of(920L)).size());
             KnowledgePublicSource summary = chunks.findPublicSource(TenantContext.require(), "92", 92L, 9200L, 920L, false);
             assertNotNull(summary);
             assertEquals("历史退款政策", summary.title());
@@ -192,7 +192,7 @@ class KnowledgePublicProjectionIntegrationTest {
             TenantContext.runWith("tenant-a", () -> assertAll(
                 () -> assertTrue(mapper.selectPublicPartitions(96L).isEmpty(), "PUBLIC 不代表跨租户公开"),
                 () -> assertTrue(mapper.selectVectorsByPartitions(96L, List.of(9600L), 0L, 10).isEmpty()),
-                () -> assertTrue(mapper.selectByIds(List.of(960L)).isEmpty()),
+                () -> assertTrue(mapper.selectForCurrentTenant(List.of(960L)).isEmpty()),
                 () -> assertNull(mapper.findPublicSource(TenantContext.require(), "96", 96L, 9600L, 960L, true))
             ));
             TenantContext.runWith("tenant-b", () -> assertEquals("其他租户公开正文",
@@ -236,7 +236,7 @@ class KnowledgePublicProjectionIntegrationTest {
         assertAll(
             () -> assertTrue(chunks.selectPublicPartitions(versionId).isEmpty()),
             () -> assertTrue(chunks.selectVectorsByPartitions(versionId, List.of(revisionId), 0L, 10).isEmpty()),
-            () -> assertTrue(chunks.selectByIds(List.of(chunkId)).isEmpty()),
+            () -> assertTrue(chunks.selectForCurrentTenant(List.of(chunkId)).isEmpty()),
             () -> assertNull(chunks.findPublicSource(TenantContext.require(), String.valueOf(versionId), versionId, revisionId, chunkId, true))
         );
     }

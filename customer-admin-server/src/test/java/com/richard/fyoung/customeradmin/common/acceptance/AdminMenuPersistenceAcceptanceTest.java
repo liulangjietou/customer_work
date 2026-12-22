@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.richard.fyoung.customeradmin.common.mp.MyMetaObjectHandler;
 import com.richard.fyoung.customeradmin.config.MybatisPlusConfig;
 import com.richard.fyoung.customeradmin.datascope.DataScopeProperties;

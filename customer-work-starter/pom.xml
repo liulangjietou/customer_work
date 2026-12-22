@@ -122,13 +122,20 @@
             <artifactId>mybatis-plus</artifactId>
             <version>${mybatis-plus.version}</version>
         </dependency>
+        <!-- 3.5.9 起租户行过滤、分页等依赖 SQL 解析的拦截器拆到独立模块。选 4.9 版而不是默认的 5.x：
+             租户过滤与数据权限都靠它改写 SQL，解析器保持原版本，升级不改变改写结果 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser-4.9</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
         <!-- mybatis-plus 里的 mybatis-spring 是 optional(2.1.2, Spring5)，不传递；Boot 3(Spring 6) 需显式引入
-             mybatis-spring 3.0.x（与官方 mybatis-plus-spring-boot3-starter 3.5.7 对齐用 3.0.3），
+             mybatis-spring 3.0.x（与官方 mybatis-plus-spring-boot3-starter 3.5.17 对齐用 3.0.5），
              提供 SqlSessionTemplate / @MapperScan / MapperScannerConfigurer 等 jakarta 版实现。 -->
         <dependency>
             <groupId>org.mybatis</groupId>
             <artifactId>mybatis-spring</artifactId>
-            <version>3.0.3</version>
+            <version>3.0.5</version>
         </dependency>
         <dependency>
             <groupId>org.springframework</groupId>

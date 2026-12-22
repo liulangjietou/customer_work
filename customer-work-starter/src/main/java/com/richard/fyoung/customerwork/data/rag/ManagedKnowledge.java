@@ -163,7 +163,7 @@ public class ManagedKnowledge implements Knowledge {
         List<Long> ids = top.stream()
             .map(s -> Long.valueOf(s.match().chunkId()))
             .toList();
-        Map<Long, KnowledgeChunkDO> byId = chunkMapper.selectByIds(ids).stream()
+        Map<Long, KnowledgeChunkDO> byId = chunkMapper.selectForCurrentTenant(ids).stream()
             .collect(Collectors.toMap(KnowledgeChunkDO::getId, c -> c, (a, b) -> a, HashMap::new));
 
         List<Document> documents = new ArrayList<>(top.size());
