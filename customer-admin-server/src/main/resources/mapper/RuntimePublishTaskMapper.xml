@@ -159,7 +159,6 @@
             resultType="com.richard.fyoung.customeradmin.aiconfig.channel.publish.entity.RuntimePublishTask">
         SELECT * FROM ai_runtime_publish_task
         WHERE tenant_id = #{tenantId} AND revision = #{revision}
-        LIMIT 1
         FOR UPDATE
     </select>
 
