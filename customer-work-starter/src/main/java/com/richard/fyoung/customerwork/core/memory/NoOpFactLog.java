@@ -36,4 +36,9 @@ public class NoOpFactLog implements FactLog {
     public void erase(String scopeId) {
         // 无持久化数据，无需处理
     }
+
+    @Override
+    public boolean eraseFact(String scopeId, String fact) {
+        return false;
+    }
 }

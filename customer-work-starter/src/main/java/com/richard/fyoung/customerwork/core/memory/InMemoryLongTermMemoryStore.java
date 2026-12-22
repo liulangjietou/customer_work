@@ -63,6 +63,12 @@ public class InMemoryLongTermMemoryStore implements LongTermMemoryStore {
     }
 
     @Override
+    public boolean eraseFact(String scopeId, String fact) {
+        List<String> facts = scopedFacts.get(scopeId);
+        return facts != null && fact != null && facts.remove(fact.trim());
+    }
+
+    @Override
     public int size(String scopeId) {
         List<String> facts = scopedFacts.get(scopeId);
         return facts == null ? 0 : facts.size();

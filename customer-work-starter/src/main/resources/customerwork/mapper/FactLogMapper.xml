@@ -12,6 +12,13 @@
         LIMIT #{limit}
     </select>
 
+    <!-- 用户删除单条记忆：列排序规则不区分大小写，这里按二进制规则比较，避免连带删掉另一条 -->
+    <delete id="deleteByFact">
+        DELETE FROM cw_fact_log
+        WHERE scope_id = #{scopeId}
+          AND fact COLLATE utf8mb4_bin = #{fact}
+    </delete>
+
     <!-- 跨租户治理任务调用；常规业务链路仍保持只追加。 -->
     <delete id="deleteExpiredBefore">
         DELETE FROM cw_fact_log

@@ -92,6 +92,17 @@ public class MybatisLongTermMemoryStore implements LongTermMemoryStore {
     }
 
     @Override
+    public boolean eraseFact(String scopeId, String fact) {
+        if (fact == null || fact.isBlank()) {
+            return false;
+        }
+        // 按去重哈希定位：fact 列的排序规则不区分大小写，直接比较会连带删掉只有大小写不同的另一条
+        return mapper.delete(new LambdaQueryWrapper<LongTermMemoryDO>()
+            .eq(LongTermMemoryDO::getScopeId, scopeId)
+            .eq(LongTermMemoryDO::getScopeHash, hash(scopeId, fact.trim()))) > 0;
+    }
+
+    @Override
     public int size(String scopeId) {
         try {
             Long count = mapper.selectCount(

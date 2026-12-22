@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 长期记忆同意、查看和清除的唯一领域入口。 */
 @Service
@@ -92,6 +93,26 @@ public class MemoryConsentService {
         if (harnessMemorySyncService != null) {
             erasures.add(() -> harnessMemorySyncService.erase(subject));
         }
+        runAll(erasures);
+    }
+
+    /**
+     * 删除一条记忆，不影响授权与其它内容。
+     *
+     * <p>同一句话会同时写进长期记忆与事实流水，两处一起删，否则用户删掉后仍会在事实列表里看到它。
+     * 分层记忆是模型整理过的整段文字，没有可对应的单条，只能随 {@link #clear} 整体清除。</p>
+     *
+     * @return 是否确有内容被删除
+     */
+    public boolean forget(MemorySubjectKey subject, String content) {
+        AtomicBoolean erased = new AtomicBoolean();
+        runAll(List.of(
+            () -> erased.compareAndSet(false, memoryStore.eraseFact(subject.scopeId(), content)),
+            () -> erased.compareAndSet(false, factLog.eraseFact(subject.scopeId(), content))));
+        return erased.get();
+    }
+
+    private void runAll(List<Runnable> erasures) {
         RuntimeException failure = null;
         for (Runnable erasure : erasures) {
             try {
