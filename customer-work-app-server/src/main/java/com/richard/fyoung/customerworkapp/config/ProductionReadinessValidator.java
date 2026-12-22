@@ -7,6 +7,7 @@ import com.richard.fyoung.customerwork.core.constant.ModelProviders;
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
 import com.richard.fyoung.customerwork.data.attachment.AttachmentProperties;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
+import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.NacosProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.SecurityProperties;
 import com.richard.fyoung.customerwork.safety.security.ApiKeySecretHasher;
@@ -76,6 +77,7 @@ public class ProductionReadinessValidator implements InitializingBean {
         validateKnowledge(violations);
         validateNotification(violations);
         validateRuntimeConfig(violations);
+        validatePermission(violations);
         require(violations, "customer-work.human-approval.execution-handler",
             !properties.getHumanApproval().isEnabled() || approvalExecutionHandlerConfigured);
         if (!violations.isEmpty()) {
@@ -187,6 +189,16 @@ public class ProductionReadinessValidator implements InitializingBean {
         }
         require(violations, "customer-work.rag.provider",
             KnowledgeProviders.isProductionAllowed(properties.getRag().getProvider()));
+    }
+
+    /**
+     * 客服端的用户入口（H5 / WS / SSE）都没有确认界面，ASK 规则等于让工具永远不执行：
+     * 退款单生成不出来、转人工没有反应，而链路上不报任何配置错误。
+     */
+    private void validatePermission(List<String> violations) {
+        HarnessProperties.Permission permission = properties.getHarness().getPermission();
+        require(violations, "customer-work.harness.permission.ask-tools",
+            !permission.isEnabled() || CollectionUtils.isEmpty(permission.getAskTools()));
     }
 
     private void validateRuntimeConfig(List<String> violations) {

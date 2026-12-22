@@ -4,10 +4,16 @@ import com.richard.fyoung.customerwork.core.constant.DevDefaultCredentials;
 import com.richard.fyoung.customerwork.core.constant.KnowledgeProviders;
 import com.richard.fyoung.customerwork.data.attachment.AttachmentProperties;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
+import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.SecurityProperties;
 import com.richard.fyoung.customerwork.safety.security.ApiKeySecretHasher;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.io.ClassPathResource;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 
@@ -59,6 +65,33 @@ class ProductionReadinessValidatorTest {
             () -> new ProductionReadinessValidator(properties, attachment).afterPropertiesSet());
 
         assertTrue(error.getMessage().contains("customer-work.rag.provider"));
+    }
+
+    /** 用户端没有确认界面，ASK 规则会让退款、转人工永远不执行。 */
+    @Test
+    void askToolsWithoutConfirmationUi_shouldFailInProduction() {
+        CustomerWorkProperties properties = validProperties();
+        properties.getHarness().getPermission().setEnabled(true);
+        properties.getHarness().getPermission().setAskTools(List.of("transferToHuman"));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(properties, validAttachmentProperties()).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.harness.permission.ask-tools"));
+    }
+
+    /** 直接绑定生产 yml：门禁拦得住错误配置还不够，仓库自带的这一份就必须是对的。 */
+    @Test
+    void shippedProductionProfile_shouldNotAskForConfirmation() throws IOException {
+        StandardEnvironment environment = new StandardEnvironment();
+        new YamlPropertySourceLoader().load("prod", new ClassPathResource("application-prod.yml"))
+            .forEach(environment.getPropertySources()::addLast);
+
+        HarnessProperties.Permission permission = Binder.get(environment)
+            .bind("customer-work.harness.permission", HarnessProperties.Permission.class).get();
+
+        assertTrue(permission.isEnabled());
+        assertTrue(permission.getAskTools().isEmpty());
     }
 
     /** RAG 整体关闭时不校验知识库取值——没有知识库就谈不上演示语料泄漏到生产。 */

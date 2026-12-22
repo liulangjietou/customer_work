@@ -38,6 +38,14 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-22 退款 / 转人工卡死会话修复（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块 0 失败 0 错误，
+  starter 2395/6 skip、app-server 306、customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5074**
+  （排除 `RedisSessionPersistenceTest`）。本批次自身加 starter **+7**、app-server **+2**。两条约定：
+  ① **没有确认入口的部署不能把工具设成 ASK**：框架停在 `ASKING` 并把该状态写进会话，此后用户每句话都被当成确认结果而报错，
+  会话永久不可用。`harness.permission.ask-tools` 默认改为空，生产门禁拒绝非空配置（退款由审批单兜底，不靠框架暂停）；
+  ② **存量会话靠 `PendingConfirmationReleaseMiddleware` 自愈**：普通消息进来而会话仍有待确认工具调用时，按拒绝收尾后重跑本轮；
+  携带确认结果的调用（AG-UI 审批）原样放行，任何情况下都不替用户同意。
+
 - 2026-11-27 工具级耗时逐工具计时（无迁移）：只跑了 starter 模块，BUILD SUCCESS，**starter 2261/135 skip**
   （本机未起 MySQL，跳过数偏高属预期，见下文 MySQL 说明；其它模块未重跑）。本批次自身加 starter **+8**
   （`AgentCallTimingMiddlewareTest` 2 + `ManagedToolkitPerToolTimingTest` 5 + `AgentCallTimingRealAgentIntegrationTest` 1）。两条经验：

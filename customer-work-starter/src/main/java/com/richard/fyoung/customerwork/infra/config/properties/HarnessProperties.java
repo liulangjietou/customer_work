@@ -81,8 +81,13 @@ public class HarnessProperties {
         private boolean enabled = false;
         /** 权限模式：default | acceptEdits | explore | bypass | dontAsk。 */
         private String mode = "default";
-        /** 命中以下工具名时进入"询问/人工确认"（ask 规则）。 */
-        private List<String> askTools = new ArrayList<>(List.of("submitRefund", "transferToHuman"));
+        /**
+         * 命中以下工具名时暂停、等待确认结果（ask 规则）。默认为空。
+         *
+         * <p><b>只有前端能回填确认结果的入口才能配</b>（如 AG-UI 的审批恢复）。H5 / WS / SSE / IM 都没有确认界面，
+         * 配了之后工具永远不会执行。退款由审批单把关、转人工本身就是把人接进来，两者都不需要再确认一次。</p>
+         */
+        private List<String> askTools = new ArrayList<>();
         /** 命中以下工具名时直接拒绝（deny 规则）。 */
         private List<String> denyTools = new ArrayList<>();
     }

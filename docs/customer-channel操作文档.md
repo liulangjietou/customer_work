@@ -214,7 +214,7 @@ customer-channel:
 ## 5. HITL 与 Permission 集成
 
 - 客服 Agent 注入了 `PermissionContextState`（`harness.permission.enabled=true`），`submitRefund`、`transferToHuman`
-  默认命中 **ask 规则** → 触发框架的人工确认（`RequireUserConfirmEvent`），可在控制台 `permissions` 端点查看授权策略。
+  在本模块的 `application.yml` 里显式配成 **ask 规则**（仅 AG-UI 前端能回填确认；其它入口按未确认收尾） → 触发框架的人工确认（`RequireUserConfirmEvent`），可在控制台 `permissions` 端点查看授权策略。
 - `usage` / `status` 端点结合 `ObservabilityMiddleware` 的事件埋点，呈现请求 / 工具 / 用量画像。
 
 ---

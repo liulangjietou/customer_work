@@ -177,7 +177,7 @@ customer-work:
       # default | acceptEdits | explore | bypass | dontAsk
       mode: default
       # 命中以下工具进入"询问/人工确认"
-      ask-tools: [submitRefund, transferToHuman]
+      ask-tools: []
       deny-tools: []
     plan-mode:
       # 只读规划期：先出 markdown 方案、获批后再写

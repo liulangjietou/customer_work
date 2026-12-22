@@ -103,11 +103,12 @@ customer-work:
     # 本段多项与 Java 默认值相同，同样是刻意显式声明的生产安全基线（理由同上）。
     subagent:
       enabled: false
-    # 权限系统：生产建议开启，ask-tools 保持默认（退款/转人工需人工确认），与应用层审批闭环双保险
+    # 权限系统：ask-tools 必须为空。H5 / WS 没有确认界面，命中后工具不执行，会话停在「等待确认」；
+    # 退款由应用层审批单把关，转人工不需要再确认。ProductionReadinessValidator 会拒绝非空配置启动。
     permission:
       enabled: true
       mode: default
-      ask-tools: [submitRefund, transferToHuman]
+      ask-tools: []
       deny-tools: []
     # 若需要沙箱隔离工具/代码执行，隔离粒度用 session（按会话隔离，避免跨会话串扰）
     sandbox:
