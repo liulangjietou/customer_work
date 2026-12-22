@@ -4,12 +4,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useCrudPage } from '@/composables/useCrudPage'
 import { useRowMutation } from '@/composables/useRowMutation'
 import CrudLoadState from '@/components/CrudLoadState.vue'
+import TenantDeliveryDialog from './TenantDeliveryDialog.vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
   changeTenantStatus,
   createTenant,
   deleteTenant,
   pageTenants,
+  revokeTenantSessions,
   updateTenant,
   type TenantPageQuery,
   type TenantSaveRequest,
@@ -76,6 +78,19 @@ async function handleStatusChange(row: TenantVO, target: string) {
   })
 }
 
+const deliveryDialog = ref<InstanceType<typeof TenantDeliveryDialog>>()
+const revokeMutation = useRowMutation<number>('tenant:edit')
+async function handleRevokeSessions(row: TenantVO) {
+  await revokeMutation.run(row.id, async isCurrent => {
+    await ElMessageBox.confirm(
+      `确认让租户「${row.tenantName}」的所有登录立即失效？账号不会停用，用户可以重新登录。`,
+      '强制下线确认',
+      { type: 'warning' },
+    )
+    if (isCurrent()) await revokeTenantSessions(row.id)
+  }, () => { ElMessage.success('已强制下线') })
+}
+
 onMounted(loadList)
 </script>
 
@@ -123,7 +138,7 @@ onMounted(loadList)
           <template #default="{ row }">{{ row.expireTime ?? '不限期' }}</template>
         </el-table-column>
         <el-table-column prop="createTime" label="创建时间" width="180" />
-        <el-table-column label="操作" width="240" fixed="right">
+        <el-table-column label="操作" width="380" fixed="right">
           <template #default="{ row }">
             <el-button v-permission="'tenant:edit'" link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button
@@ -158,6 +173,17 @@ onMounted(loadList)
             >
               退租
             </el-button>
+            <el-button
+              v-permission="'tenant:edit'"
+              link
+              type="warning"
+              :disabled="row.reserved || revokeMutation.isPending(row.id)"
+              :loading="revokeMutation.isPending(row.id)"
+              @click="handleRevokeSessions(row)"
+            >
+              强制下线
+            </el-button>
+            <el-button link type="primary" @click="deliveryDialog?.open(row)">下发状态</el-button>
             <el-button
               v-permission="'tenant:delete'"
               link
@@ -220,6 +246,7 @@ onMounted(loadList)
         <el-button class="cw-final-action" type="primary" :loading="submitting" @click="submit">保存租户</el-button>
       </template>
     </el-dialog>
+    <TenantDeliveryDialog ref="deliveryDialog" />
   </div>
 </template>
 

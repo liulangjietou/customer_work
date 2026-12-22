@@ -9,6 +9,7 @@ const {
   updateMemoryConsentMock,
   fetchMyMemoriesMock,
   deleteMyMemoriesMock,
+  exportMyMemoriesMock,
   showToastMock,
   showConfirmDialogMock,
 } = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const {
   updateMemoryConsentMock: vi.fn(),
   fetchMyMemoriesMock: vi.fn(),
   deleteMyMemoriesMock: vi.fn(),
+  exportMyMemoriesMock: vi.fn(),
   showToastMock: vi.fn(),
   showConfirmDialogMock: vi.fn(),
 }))
@@ -26,6 +28,7 @@ vi.mock('@/api/privacy', () => ({
   updateMemoryConsent: updateMemoryConsentMock,
   fetchMyMemories: fetchMyMemoriesMock,
   deleteMyMemories: deleteMyMemoriesMock,
+  exportMyMemories: exportMyMemoriesMock,
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ back: vi.fn() }) }))
 vi.mock('vant', () => ({ showToast: showToastMock, showConfirmDialog: showConfirmDialogMock }))
@@ -41,7 +44,7 @@ const globalOptions = {
       template: '<div class="cell"><span class="cell-title">{{ title }}</span><slot name="label" /><slot name="right-icon" /></div>',
     },
     'van-tag': { template: '<span><slot /></span>' },
-    'van-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+    'van-button': { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot /></button>' },
     'van-switch': {
       props: ['modelValue'],
       template: '<button class="switch" @click="$emit(\'update:modelValue\', !modelValue)"></button>',
@@ -140,6 +143,38 @@ describe('PrivacyMemory', () => {
     await flushPromises()
 
     expect(updateMemoryConsentMock).not.toHaveBeenCalled()
+  })
+
+  it('清空后按服务端的实际授权状态显示', async () => {
+    fetchMemoryConsentMock.mockResolvedValueOnce(consent(true)).mockResolvedValue(consent(false))
+    fetchMyMemoriesMock.mockResolvedValue(memories)
+    deleteMyMemoriesMock.mockResolvedValue(undefined)
+
+    const wrapper = mount(PrivacyMemoryView, { global: globalOptions })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text() === '清空已记住的内容')!.trigger('click')
+    await flushPromises()
+
+    expect(deleteMyMemoriesMock).toHaveBeenCalledTimes(1)
+    expect(fetchMemoryConsentMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('常用地址：望京')
+  })
+
+  it('导出内容保存为 JSON 文件', async () => {
+    fetchMemoryConsentMock.mockResolvedValue(consent(true))
+    fetchMyMemoriesMock.mockResolvedValue(memories)
+    exportMyMemoriesMock.mockResolvedValue({ memories: ['常用地址：望京'] })
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:memory')
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+    const wrapper = mount(PrivacyMemoryView, { global: globalOptions })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text() === '导出已记住的内容')!.trigger('click')
+    await flushPromises()
+
+    expect(click).toHaveBeenCalledTimes(1)
+    const blob = createObjectURL.mock.calls[0][0] as Blob
+    expect(JSON.parse(await blob.text())).toEqual({ memories: ['常用地址：望京'] })
   })
 
   it('加载失败时给出重试入口', async () => {

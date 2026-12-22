@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.ticket.client;
 
 import com.richard.fyoung.customerwork.capability.assist.TicketAssistView;
+import com.richard.fyoung.customerwork.capability.assist.TicketExecutionView;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customeradmin.ticket.dto.OrderDetailVO;
@@ -99,6 +100,12 @@ public class CustomerWorkTicketClient {
     public TicketAssistView assist(String id) {
         return execute(() -> restClient.get().uri(TICKETS_PATH + "/{id}/assist", id)
             .retrieve().body(TicketAssistView.class));
+    }
+
+    /** 智能体在该工单会话里的处理过程。 */
+    public TicketExecutionView execution(String id) {
+        return execute(() -> restClient.get().uri(TICKETS_PATH + "/{id}/execution", id)
+            .retrieve().body(TicketExecutionView.class));
     }
 
     /** 抢单（受理），坐席身份由 X-Agent-Token 携带。 */

@@ -213,6 +213,16 @@ export interface WsErrorFrameData {
   message: string
 }
 
+/** 智能体在工单会话里的处理过程；只含步骤类型、时间与工具名。 */
+export interface TicketExecutionView {
+  ticketId: string
+  dialogStage: string | null
+  /** false 表示系统没有开启记录，不代表智能体没有处理过。 */
+  recorded: boolean
+  complete: boolean
+  steps: { type: string; tool: string | null; createdAtMs: number }[]
+}
+
 /** 工单辅助依据只包含客服服务实际读取的消息。 */
 export interface TicketAssistView {
   ticketId: string

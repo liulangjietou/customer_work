@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import {
   deleteMyMemories,
+  exportMyMemories,
   fetchMemoryConsent,
   fetchMyMemories,
   updateMemoryConsent,
@@ -78,7 +79,7 @@ async function onClear() {
   try {
     await showConfirmDialog({
       title: '清空记忆',
-      message: '将删除已记住的全部内容，但保留开启状态，之后的对话会重新开始积累。',
+      message: '将删除已记住的全部内容，并关闭个性化记忆。之后可以重新开启。',
       confirmButtonText: '清空',
       cancelButtonText: '取消',
     })
@@ -87,10 +88,32 @@ async function onClear() {
   }
   try {
     await deleteMyMemories()
-    memories.value = await fetchMyMemories()
-    showToast('已清空')
+    // 服务端删除时会撤回授权，重新读取才能让开关与实际一致
+    await loadAll()
+    showToast('已清空并关闭')
   } catch {
     // 同上，错误提示由 request 层统一处理
+  }
+}
+
+const exporting = ref(false)
+async function onExport() {
+  if (exporting.value) {
+    return
+  }
+  exporting.value = true
+  try {
+    const content = JSON.stringify(await exportMyMemories(), null, 2)
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'memory-export.json'
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    // 同上，错误提示由 request 层统一处理
+  } finally {
+    exporting.value = false
   }
 }
 </script>
@@ -140,6 +163,7 @@ async function onClear() {
       </van-cell-group>
 
       <div v-if="granted && memories && memories.count > 0" class="actions">
+        <van-button block plain :loading="exporting" @click="onExport">导出已记住的内容</van-button>
         <van-button block plain type="danger" @click="onClear">清空已记住的内容</van-button>
       </div>
     </template>
@@ -160,6 +184,8 @@ async function onClear() {
 }
 
 .actions {
+  display: grid;
+  gap: 12px;
   padding: 16px;
 }
 </style>

@@ -42,6 +42,7 @@ const confirmations = [
 confirmations.push(
   { ...confirmations[0], row: { ...tenant, status: 'SUSPENDED' }, button: '恢复', dialog: '恢复确认' },
   { ...confirmations[0], button: '退租', dialog: '退租确认' },
+  { ...confirmations[0], action: '/tenant/801/revoke-sessions', button: '强制下线', dialog: '强制下线确认' },
 )
 for (const item of confirmations) test(`${item.path} ${item.button}确认框期间重登后不发送旧业务操作`, async ({ page }) => {
   const writes: string[] = []

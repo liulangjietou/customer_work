@@ -48,6 +48,13 @@
   两条单测证明不了，靠 `managedToolkit_twoToolsInOneTurn_shouldRecordPerToolSegments`；关掉拆批的变异会让 2 条测试变红。
   `frameworkContract_sixArgCallToolsIsOverridable` 在框架改签名时报警，免得报表静默退回批次级。
 
+- 2026-12-22 为已有能力补操作入口（无迁移）：全模块 BUILD SUCCESS，starter @S@/6 skip、app-server 304、
+  customer-channel 82、admin @A@/1 skip、gateway 1，**合计 @T@**（排除 `RedisSessionPersistenceTest`）。两条约定：
+  ① 审计原文（`cw_audit_log.event_data`）含工具入参、答复正文与内部报错，给坐席看只能走
+  `TicketExecutionView` 这类裁剪视图，不要直接下发 `SessionDiagnostic`；
+  ② **发生频率很低的计数器要在启动时先以 0 注册**：首次出现才注册的话，`increase()` 看不到从无到 1，
+  告警恰好漏掉唯一的那一次。
+
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，
   **合计 5028**（排除 `RedisSessionPersistenceTest`，rebase 到含 #251/#252 的 main 之后实测）。本批次自身加 starter **+5**
