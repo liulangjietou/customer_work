@@ -15,7 +15,7 @@
 #     -> customerwork_synthetic_probe_total{result="..."}      （SyntheticMonitor，默认关闭，需
 #        customer-work.synthetic-monitor.enabled=true 才有数据）
 #   customerwork.handoff.sla.breach                               Counter，tag=stage(pending/claimed)
-#     -> customerwork_handoff_sla_breach_total{stage="..."}    （HandoffSlaScheduler）
+#     -> customerwork_handoff_sla_breach_total{stage="..."}    （TicketSlaScheduler，每轮巡检对每张超期工单计一次）
 #   customerwork.prompt.guard.blocked                              Counter，无 tag
 #     -> customerwork_prompt_guard_blocked_total               （PromptInjectionGuardMiddleware）
 #   customerwork.indirect.guard.spotlighted / .detected              Counter，无 tag

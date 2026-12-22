@@ -48,6 +48,14 @@
   两条单测证明不了，靠 `managedToolkit_twoToolsInOneTurn_shouldRecordPerToolSegments`；关掉拆批的变异会让 2 条测试变红。
   `frameworkContract_sixArgCallToolsIsOverridable` 在框架改签名时报警，免得报表静默退回批次级。
 
+- 2026-12-22 自动关单口径与工单超时告警（无迁移）：全模块 BUILD SUCCESS，starter 2393/6 skip、app-server 304、
+  customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5070**（排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **空闲自动关单只针对智能体独自接待的工单**，等人工、人工处理中、挂起的一律不自动关；
+  ② **定时巡检没有登录人，必须先跨租户列出租户、再逐个恢复上下文**，否则开启多租户后整轮查询报错；
+  ③ 工单超时只有 `TicketSlaScheduler` 一处判定并计入 `customerwork.handoff.sla.breach`，
+  原 `HandoffSlaScheduler` 从未被调度过、告警恒为 0，已删除。**给调度器加可选协作者时，要断言它在真实装配里非空**——
+  多副本互斥就是装配时漏传、单测注了 mock 而没发现。
+
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，
   **合计 5028**（排除 `RedisSessionPersistenceTest`，rebase 到含 #251/#252 的 main 之后实测）。本批次自身加 starter **+5**

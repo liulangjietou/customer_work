@@ -622,10 +622,10 @@ stateDiagram-v2
     PROCESSING --> WAITING_CONFIRM: markResolved 处理完毕
     WAITING_CONFIRM --> PROCESSING: reject 用户驳回
     WAITING_CONFIRM --> RESOLVED: confirm 用户确认
-    AI_SERVING --> CLOSED: close 关单
+    AI_SERVING --> CLOSED: close 关单 / 用户空闲超时
     RESOLVED --> CLOSED: close 关单
     WAITING_CONFIRM --> CLOSED: close 关单
-    WAITING_AGENT --> CLOSED: forceClose 强关·空闲超时/用户强制
+    WAITING_AGENT --> CLOSED: forceClose 强关·用户强制
     PROCESSING --> CLOSED: forceClose 强关
     ON_HOLD --> CLOSED: forceClose 强关
     RESOLVED --> WAITING_AGENT: reopen 重开直达人工·计数+1
@@ -641,7 +641,7 @@ stateDiagram-v2
 | 每个流转方法校验前置状态 | `requireStatus` / 显式多态判断 |
 | 转人工幂等 | 已在 WAITING_AGENT/PROCESSING/ON_HOLD 返回 `false`，不重复发事件 |
 | `close` 仅放行 AI_SERVING/RESOLVED/WAITING_CONFIRM | 用户主动关单依赖此约束 |
-| `forceClose` 覆盖任意非 CLOSED 态 | 专供空闲超时自动结束与用户强制结束；已 CLOSED 再强关 fast-fail |
+| `forceClose` 覆盖任意非 CLOSED 态 | 专供用户强制结束与 AI 自助会话空闲结束；已 CLOSED 再强关 fast-fail |
 | 优先级/分类变更任意非 CLOSED 态可改 | `requireNotClosed` |
 | 非流转辅助动作 | `markUserActive`（空闲计时基准）、`fillTitleIfBlank`（标题回填，已有标题不覆盖）不改状态 |
 

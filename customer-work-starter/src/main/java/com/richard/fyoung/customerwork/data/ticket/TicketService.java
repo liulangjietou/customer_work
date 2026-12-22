@@ -178,6 +178,23 @@ public class TicketService {
             actorType, actorId, reason);
     }
 
+    /**
+     * 结束用户已离开的 AI 自助会话。
+     *
+     * <p>在行锁内重新判断：巡检扫描之后用户可能刚发了消息或转了人工，按扫描时的快照关单会误关。</p>
+     *
+     * @return true 表示已关闭；false 表示工单此刻已不满足条件
+     */
+    public boolean closeAbandonedSelfService(String ticketId, long activeBeforeMs, String reason, String actorId) {
+        return transactionExecutor.execute(() -> {
+            if (!require(ticketId).isAbandonedSelfService(activeBeforeMs)) {
+                return false;
+            }
+            forceClose(ticketId, reason, TicketActorType.SYSTEM, actorId);
+            return true;
+        });
+    }
+
     /** 重新打开：RESOLVED|CLOSED → WAITING_AGENT。 */
     public Ticket reopen(String ticketId, String reason, TicketActorType actorType, String actorId) {
         return applyTransition(ticketId, t -> t.reopen(reason), TicketEventType.REOPEN,
@@ -274,6 +291,11 @@ public class TicketService {
     /** 按状态查全部（SLA 巡检等批量扫描用）。 */
     public List<Ticket> findByStatus(TicketStatus status) {
         return store.findByStatus(status);
+    }
+
+    /** 仍有工单需要巡检的租户，巡检据此逐个恢复租户上下文。 */
+    public List<String> activeTenants() {
+        return store.activeTenants();
     }
 
     public List<TicketEvent> findEvents(String ticketId) {
