@@ -38,6 +38,16 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-22 清理死代码与补齐告警（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
+  starter 2427/6 skip、app-server 319、customer-channel 94、admin 2322/1 skip、gateway 1，**合计 5163**
+  （排除 `RedisSessionPersistenceTest`；条数减少来自随死代码一起删除的专属用例）。三条经验：
+  ① **`increase()` 看不到序列的首次出现**：计数器第一次被创建时直接是 1，没有前值可减，「只要发生就告警」的规则
+  恰好漏掉第一次。这类规则要加 `unless ... offset` 分支，并用 `promtool test rules` 验证
+  （`docker/observability/prometheus/tests/`），`promtool check` 只查语法、照不出来；
+  ② **看板的数据源 uid 写错不报错、只显示无数据**，新增看板后要起一个 Grafana 实际加载；
+  ③ **真建 `HarnessAgent` 的测试必须释放，经 `HarnessAgentFactory` 创建的也算**（释放门禁此前只认
+  `HarnessAgent.Builder.fromAgent`，漏掉的用例在 CI 上报「删不掉临时目录」）。
+
 - 2026-12-22 企业微信与渠道图片（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
   starter 2449/6 skip、app-server 319、customer-channel 97、admin 2322/1 skip、gateway 1，**合计 5188**
   （排除 `RedisSessionPersistenceTest`）。三条约定：
