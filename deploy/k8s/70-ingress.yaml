@@ -1,0 +1,57 @@
+# 示例入口，按 ingress-nginx 编写。部署前替换域名并准备好 TLS 证书 Secret；
+# 后台域名要与 ConfigMap 的 CW_WS_URL 一致。后台建议只对内网开放。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: customer-work-admin-web
+  namespace: customer-work
+  annotations:
+    # 流式回答与 WebSocket 都是长连接，默认 60 秒会中途断开
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: "12m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["admin.example.com"]
+      secretName: customer-work-admin-tls
+  rules:
+    - host: "admin.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: customer-work-admin-web
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: customer-work-user-web
+  namespace: customer-work
+  annotations:
+    # 流式回答与 WebSocket 都是长连接，默认 60 秒会中途断开
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: "12m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["service.example.com"]
+      secretName: customer-work-user-tls
+  rules:
+    - host: "service.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: customer-work-user-web
+                port:
+                  name: http

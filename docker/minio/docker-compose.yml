@@ -19,7 +19,11 @@
 # =============================================================================
 services:
   minio:
-    image: quay.io/minio/minio:latest
+    # 官方镜像已从 Docker Hub 与 quay.io 撤下，改用同版本的 Bitnami 归档镜像；
+    # 绕过它的入口脚本直接启动，数据目录与官方镜像一致，既有数据卷可继续使用。
+    image: docker.io/bitnamilegacy/minio:2025.7.23
+    user: root
+    entrypoint: ["/opt/bitnami/minio/bin/minio"]
     container_name: minio-server
     restart: unless-stopped
     command: server /data --console-address ":9001"

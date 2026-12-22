@@ -83,6 +83,13 @@
   ③ 工单超时只有 `TicketSlaScheduler` 一处判定并计入 `customerwork.handoff.sla.breach`，
   原 `HandoffSlaScheduler` 从未被调度过、告警恒为 0，已删除。**给调度器加可选协作者时，要断言它在真实装配里非空**——
   多副本互斥就是装配时漏传、单测注了 mock 而没发现。
+- 2026-12-22 部署清单与镜像（无迁移）：全模块 BUILD SUCCESS，starter 2388/6 skip、app-server 306、
+  customer-channel 82、admin 2291/1 skip、gateway 1，**合计 5068**（排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **给生产启动检查加一条，就要同步 `deploy/k8s`**：此前清单缺五项必填配置，照着部署两个后端都起不来；
+  `ProductionReadinessValidatorTest` / `AdminProductionReadinessValidatorTest` 现在直接拿清单跑启动检查；
+  ② **环境变量名要把连字符也写成下划线**（`counter-mode` → `COUNTER_MODE`），写成 `COUNTERMODE` 静默不生效；
+  ③ 前端镜像由 `Dockerfile.web` 统一构建，用户端站点只转发用户自己用到的接口——H5 新增后端路径时要同步
+  `docker/web/customer-work-app.conf.template`，漏了本地开发一切正常、部署后才 404。
 
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，
