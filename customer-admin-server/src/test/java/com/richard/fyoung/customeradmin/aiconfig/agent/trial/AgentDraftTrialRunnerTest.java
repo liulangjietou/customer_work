@@ -203,4 +203,20 @@ class AgentDraftTrialRunnerTest {
         return Flux.just(ChatResponse.builder().id(UUID.randomUUID().toString())
             .content(List.of(TextBlock.builder().text(text).build())).usage(new io.agentscope.core.model.ChatUsage(10, 5, 0.0)).finishReason("stop").build());
     }
+
+    /** 试用要回答「上线后会怎么答」，草稿里的采样参数必须真正到达模型。 */
+    @Test
+    void trialAppliesDraftSamplingToModelCall() throws Exception {
+        var tuned = new FrozenAgentDraft(null, null, new AgentSaveRequest("试用", "trial", 1L, List.of(), List.of(),
+            List.of(), List.of(), "规则", List.of("chat"), null, 1, List.of(), 3, null, null, null, null, List.of(),
+            null, 0.1, 777, null, null, null), List.of(), null, List.of(), List.of(), List.of(), List.of());
+        when(models.build(tuned)).thenReturn(model);
+        when(model.getModelName()).thenReturn("tuned-trial");
+        when(model.stream(any(), any(), any())).thenReturn(text("好的"));
+        runner(false, false).run(tuned, accepted("你好", 30000), identity("tuned"));
+        var options = org.mockito.ArgumentCaptor.forClass(io.agentscope.core.model.GenerateOptions.class);
+        verify(model).stream(any(), any(), options.capture());
+        assertEquals(0.1, options.getValue().getTemperature());
+        assertEquals(777, options.getValue().getMaxTokens());
+    }
 }

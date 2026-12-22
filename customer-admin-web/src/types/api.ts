@@ -1374,6 +1374,16 @@ export interface AgentVO {
   compressTriggerMsgs?: number | null
   /** 压缩保留消息数，为空使用系统默认值 */
   compressKeepMsgs?: number | null
+  /** 采样温度，为空沿用部署配置 */
+  temperature?: number | null
+  /** 单次答复最大 token 数，为空沿用部署配置 */
+  maxTokens?: number | null
+  /** 核采样 topP，为空沿用部署配置 */
+  topP?: number | null
+  /** 模型调用失败后的重试次数，为空沿用部署配置，0 表示关闭 */
+  modelRetryAttempts?: number | null
+  /** 首次重试前的等待毫秒，仅在重试次数大于 0 时可填 */
+  modelRetryBackoffMs?: number | null
 }
 
 /** 智能体长期记忆查看结果：exists=false 表示 MEMORY.md 尚未生成（刚开启记忆能力或已清空）。 */
@@ -1403,6 +1413,11 @@ export interface AgentSaveRequest {
   toolMaxAttempts?: number | null
   compressTriggerMsgs?: number | null
   compressKeepMsgs?: number | null
+  temperature?: number | null
+  maxTokens?: number | null
+  topP?: number | null
+  modelRetryAttempts?: number | null
+  modelRetryBackoffMs?: number | null
 }
 
 // ---------- aiconfig.scheduled-task ----------

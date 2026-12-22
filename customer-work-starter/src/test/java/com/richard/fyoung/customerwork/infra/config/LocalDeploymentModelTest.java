@@ -34,7 +34,8 @@ class LocalDeploymentModelTest {
 
     private Model build(GenerateOptions options, boolean stream) {
         return ChatModelFactory.build(ModelProviders.OLLAMA, "qwen2.5", null,
-            "http://localhost:11434", stream, options, null, null, null);
+            "http://localhost:11434", stream, options, null, null, null,
+            ModelHttpEgress.deploymentTrusted());
     }
 
     @Test

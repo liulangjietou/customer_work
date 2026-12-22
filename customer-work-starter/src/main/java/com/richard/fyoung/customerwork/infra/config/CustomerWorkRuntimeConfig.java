@@ -56,7 +56,7 @@ public class CustomerWorkRuntimeConfig {
     /** 私有化兜底模型（可空，空表示不启用兜底）。 */
     private Fallback fallback;
 
-    /** 模型调用重试（可空，空表示不启用重试）。 */
+    /** 模型调用重试；为空表示沿用消费端部署配置，{@code enabled=false} 才是显式关闭。 */
     private Retry retry;
 
     /** 系统提示词（可空，空表示不覆盖，沿用消费端内置提示词）。 */
@@ -84,6 +84,7 @@ public class CustomerWorkRuntimeConfig {
         private String baseUrl;
         /** API Key 密文（AES-GCM，Base64(IV+cipher)）；消费端解密后使用。 */
         private String apiKeyCipher;
+        /** 采样参数为空表示沿用消费端部署配置。 */
         private Double temperature;
         private Integer maxTokens;
         private Double topP;
@@ -111,6 +112,7 @@ public class CustomerWorkRuntimeConfig {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class Retry {
         private boolean enabled;
+        /** 首次调用失败之后最多再试几次。 */
         private int maxAttempts = 2;
         private long backoffMs = 500;
     }

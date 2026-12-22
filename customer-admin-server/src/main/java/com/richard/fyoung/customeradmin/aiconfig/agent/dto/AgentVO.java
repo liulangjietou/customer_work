@@ -42,6 +42,11 @@ public class AgentVO {
     private Integer toolMaxAttempts;
     private Integer compressTriggerMsgs;
     private Integer compressKeepMsgs;
+    private Double temperature;
+    private Integer maxTokens;
+    private Double topP;
+    private Integer modelRetryAttempts;
+    private Integer modelRetryBackoffMs;
 
     /** 绑定的 RAG 知识库 id 列表。 */
     private List<Long> knowledgeBaseIds;

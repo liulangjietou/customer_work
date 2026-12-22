@@ -44,6 +44,7 @@ import com.richard.fyoung.customeradmin.configversion.entity.PublishScope;
 import com.richard.fyoung.customeradmin.configversion.service.ConfigVersionService;
 import com.richard.fyoung.customeradmin.tenant.AdminTenantProperties;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkRuntimeConfig;
+import com.richard.fyoung.customerwork.infra.config.ModelCallTuning;
 import com.richard.fyoung.customerwork.infra.config.RuntimeConfigContentHasher;
 import com.richard.fyoung.customerwork.infra.config.RuntimeConfigSignature;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
@@ -743,6 +744,11 @@ public class CustomerWorkConfigPublisher {
         model.setBaseUrl(primary.getBaseUrl());
         model.setApiKeyCipher(resolveCipherText(primary));
         model.setHealth(healthOverlay(primary));
+        // 未填写的参数保持 null，由客服端回到自己的部署配置
+        model.setTemperature(agent.getTemperature());
+        model.setMaxTokens(agent.getMaxTokens());
+        model.setTopP(agent.getTopP());
+        cfg.setRetry(assembleRetry(agent));
 
         if (agent.getModelRoutePolicyId() == null) {
             cfg.setFallback(assembleFallback(agent.getId(), primary.getId()));
@@ -765,6 +771,19 @@ public class CustomerWorkConfigPublisher {
         agentCfg.setMaxIters(agent.getMaxIters());
         cfg.setAgent(agentCfg);
         return cfg;
+    }
+
+    /** 未填写重试次数时不下发该 section；填 0 是显式关闭，与「沿用部署配置」不同。 */
+    private CustomerWorkRuntimeConfig.Retry assembleRetry(AiAgent agent) {
+        if (agent.getModelRetryAttempts() == null) {
+            return null;
+        }
+        ModelCallTuning tuning = agent.modelCallTuning();
+        CustomerWorkRuntimeConfig.Retry retry = new CustomerWorkRuntimeConfig.Retry();
+        retry.setEnabled(tuning.retryEnabled());
+        retry.setMaxAttempts(tuning.retryAttempts());
+        retry.setBackoffMs(tuning.effectiveBackoffMs());
+        return retry;
     }
 
     /** 内容摘要排除发布时间和 revision，用于崩溃重试时核对快照未漂移。 */

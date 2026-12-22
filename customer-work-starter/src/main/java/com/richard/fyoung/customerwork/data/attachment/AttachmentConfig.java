@@ -6,6 +6,7 @@ import com.richard.fyoung.customerwork.core.constant.ModelProviders;
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
 import com.richard.fyoung.customerwork.data.attachment.mapper.ChatAttachmentMapper;
 import com.richard.fyoung.customerwork.infra.config.ChatModelFactory;
+import com.richard.fyoung.customerwork.infra.config.ModelHttpEgress;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
@@ -79,7 +80,8 @@ public class AttachmentConfig {
                 ? ChatModelFactory.resolveDashScopeKey(configured)
                 : configured;
             return ChatModelFactory.build(ocr.getProvider(), ocr.getModelName(), apiKey, ocr.getBaseUrl(),
-                false, GenerateOptions.builder().build(), null, null);
+                false, GenerateOptions.builder().build(), null, null,
+                ModelHttpEgress.deploymentTrusted());
         };
         // OCR 是一次真实的模型调用，必须记账——它绕开了 Agent 链路，此前 token 完全不可见
         VisionOcrUsageRecorder usageRecorder = new MeteredVisionOcrUsageRecorder(

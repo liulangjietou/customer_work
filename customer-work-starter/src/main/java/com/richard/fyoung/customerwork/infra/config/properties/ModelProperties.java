@@ -1,6 +1,10 @@
 package com.richard.fyoung.customerwork.infra.config.properties;
 
+import com.richard.fyoung.customerwork.infra.config.ModelSampling;
+import lombok.AccessLevel;
 import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -44,6 +48,21 @@ public class ModelProperties {
     private final TieredRouting tieredRouting = new TieredRouting();
     /** 模型自定义端点出网策略；运行时热配置不能覆盖此部署级信任边界。 */
     private final Egress egress = new Egress();
+    /**
+     * 最近一次热发布显式指定的采样参数，供评测指纹区分「运营改过」与「yml 基线」。
+     * 不提供 getter / setter：它是运行事实，不能从 yml 绑定，也不进配置元数据。
+     */
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private ModelSampling publishedSampling = ModelSampling.NONE;
+
+    public ModelSampling publishedSampling() {
+        return publishedSampling;
+    }
+
+    public void recordPublishedSampling(ModelSampling sampling) {
+        this.publishedSampling = sampling;
+    }
 
     @Data
     public static class Egress {

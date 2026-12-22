@@ -82,7 +82,7 @@ customer-work 把典型客服流程落成一套可运行的 Java Agent 系统：
 | ⏳ 规划中 | 当前没有可直接启用的完整实现，Roadmap 只描述目标与验收出口 |
 
 > “企业级 / 生产级”描述的是代码中的治理目标与交付能力，不代表任意部署已经自动通过生产验收。
-> 真实 Nacos 往返、多 Pod ACK、生产模型凭据、网络出站策略和浏览器端到端验证仍需在目标环境留证。
+> 目标集群的 Nacos 往返与多 Pod ACK、生产模型凭据、网络出站策略和浏览器端到端验证仍需在目标环境留证。
 
 ### 1.2 核心术语
 
@@ -321,8 +321,10 @@ flowchart LR
   全部返回 `APPLIED` 才算整批生效。回滚通过 maker-checker 审批后重新发布旧快照完成，不删除历史版本。
 - 模型密钥与 MCP headers 都只以密文进入配置载荷；消费端先校验 HMAC-SHA256、`contentHash` 与 keyId，
   再解密并构造候选运行态。签名 key 支持滚动轮换窗口。
-- 当前发布器组装主模型、兜底 / 路由策略、系统提示词、MCP、在线实验与 `maxIters`；`retry`、temperature、
-  maxTokens、topP、stream 尚未从后台资产完整下发，列入 Roadmap。
+- 发布器组装主模型、兜底 / 路由策略、系统提示词、MCP、在线实验、`maxIters`、采样参数（temperature / maxTokens / topP）
+  与模型重试；留空的项回到客服端部署基线。流式开关由调用入口决定，不从后台下发。
+- 「发布 → 两实例应用 → ACK → 回滚」及单实例故障、旧 Worker、跨租户、密钥不一致、内容篡改由
+  `RuntimePublishNacosDrillTest` 在真实 Nacos 与 MySQL 上演练，CI 每次都跑；实例同在一个 JVM，不覆盖容器网络与滚动发布。
 
 ### 3.5 退款人工审批闭环（申请 → 人工决策 → 执行状态）
 
@@ -404,7 +406,7 @@ stateDiagram-v2
 | 人机协作 | ✅ | 退款审批挂起、幂等决策、超时巡检、7 态工单、用户 / 坐席 WS、SLA、事务 Outbox、CSAT | 外部退款回调与企业坐席组织需按 SPI 对接 |
 | MCP 与工具安全 | 🧪 | MCP / Higress / Studio 接入、DNS/重定向/stdio 出站约束、tool/Agent/渠道/主体授权、SecretRef、工具审计与审批 | 真实 KMS/Vault 与生产网络策略仍需目标环境接入验收 |
 | 多租户 SaaS | 🧪 | 行级隔离、双视角数据权限、access epoch 撤权、租户 / 主体配额、T+1 账单、预算告警 | 客服端隔离默认关闭；完整退租归档 / 擦除回执与敏感词租户分区仍在演进 |
-| 配置发布 | 🟡 | 不可变版本、Eval gate、maker-checker、签名、冻结目标 ACK、租户灰度、fencing、重试与缓存代际失效 | 默认关闭；真实 Nacos 往返及密钥一致性仍需目标环境留证 |
+| 配置发布 | 🟡 | 不可变版本、Eval gate、maker-checker、签名、冻结目标 ACK、租户灰度、fencing、重试与缓存代际失效 | 默认关闭；两实例真实 Nacos 演练已进 CI，目标集群的多 Pod 与密钥一致性仍需留证 |
 | EvalOps / ModelOps / FinOps | 🧪 | 评测集 CRUD/导入导出/审核/命名版本/diff、KnowledgeGap/badcase 责任/SLA/制品/复评/可靠发布/线上 revision 效果闭环、双臂启动前离线评测、在线实验、Trace、安全 Replay、SLO 多副本周期评估/告警恢复/可靠通知、逐调用/会话精确成本、日账单对账与业务结果单位成本 | 线上改进结论要求达到最小 revision 曝光，低流量只报 `INCONCLUSIVE`；Replay 默认仅 MOCK；缺价、缺用量或混合币种只报告不完整，不伪造成本 |
 | 渠道与 A2A | 🟡 | 多协议渠道适配；可信内网可显式开启直接 A2A 协议导出 | A2A 的 Nacos AI 注册发现未落地，直接导出默认关闭且不等于公网安全边界 |
 | 后台与 AI 编码 | 🧪 | RBAC、模型 / Agent / MCP / Skill、渠道、工单、风控、任务、统计与开发工具；AI Coding P0~P2 及 P3-1 / P3-2 有限版本 | 完整暂停恢复、多 Agent 协作编程、远程沙箱、向量化增量索引仍在 Roadmap |
@@ -557,7 +559,7 @@ timeline
         SaaS 与治理 : 租户和主体撤权 : 配额与账单 : EvalOps、ModelOps、FinOps : Trace 与安全 Replay
         控制与运营 : 版本发布和 ACK : 在线实验 : SLO 与业务结果 : AI 编码 P0~P2 和有限 P3
     section 下一阶段
-        生产验证闭环 : 真实 Nacos 多实例 : 全目标 ACK : 密钥和网络出站治理
+        生产验证闭环 : 目标集群多 Pod 留证 : 网络出站留证
         数据主权与身份 : 退租归档和擦除回执 : 企业 SSO 与身份同步 : 外部 KMS
         效果与成本闭环 : 闭环效果趋势与复发聚类 : 质量成本联合门禁
         生态扩展 : Nacos AI A2A 发现 : 消息总线 : 远程沙箱和外部知识平台
@@ -567,7 +569,7 @@ Roadmap 按风险与验收出口排序，不承诺未经评估的日期，也不
 
 | 优先级 | 目标 | 主要交付物 | 验收出口 |
 |---|---|---|---|
-| R0 | 生产验证闭环 | 冻结每次发布的目标实例集合；真实 Nacos 多 Pod 发布 / 回滚 / ACK；MCP headers SecretRef 与细粒度授权；推理 SDK DNS / 重定向出站约束；补齐后台下发 retry 和模型采样参数 | 所有目标实例 ACK 后才显示整批 APPLIED；故障实例、旧 Worker、跨租户 dataId 与密钥不一致均有可重复演练和证据 |
+| R0 | 生产验证闭环 | 代码侧已交付：冻结目标实例集合、MCP headers SecretRef 与细粒度授权、推理 SDK DNS / 重定向出站约束、后台下发重试与采样参数、两实例真实 Nacos 演练。**剩余**：在目标 K8s 集群完成多 Pod 发布 / 回滚 / ACK 与网络出站留证 | 所有目标实例 ACK 后才显示整批 APPLIED；故障实例、旧 Worker、跨租户 dataId 与密钥不一致均有可重复演练和证据 |
 | R1 | 数据主权与企业身份 | 覆盖 MySQL、Redis、MinIO、向量库、外部记忆的租户归档 / 导出 / 擦除清单和回执；OIDC / SAML、SCIM、MFA；外部 KMS / Vault SecretRef | 单租户退租演练可证明数据完整交付且到期不可再访问；身份停用 SLA 在方案评审时量化并纳入自动化演练 |
 | R2 | 效果、知识与成本运营 | 闭环效果趋势与语义复发聚类；质量成本联合门禁；知识入库、增量索引、租户级敏感词与初始化种子 | 发布门禁同时约束经业务确认的质量、SLO 和预算阈值；趋势可下钻到闭环、版本、租户、主体、调用与证据快照 |
 | R3 | Agent 与基础设施生态 | Nacos AI A2A 注册发现、RocketMQ 消息总线、RAGFlow / Haystack、远程 K8s / E2B 沙箱、Training 平台 | 每个适配器提供契约测试、故障降级检查单、租户隔离测试和最小生产部署样例；直接 A2A 导出与注册发现分开验收 |

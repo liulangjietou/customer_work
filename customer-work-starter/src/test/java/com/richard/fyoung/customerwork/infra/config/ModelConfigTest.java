@@ -54,7 +54,7 @@ class ModelConfigTest {
 
         @Override
         Model buildByProvider(String provider, String name, String apiKey, String baseUrl,
-                              ModelProperties cfg) {
+                              ModelProperties cfg, ModelHttpEgress egress) {
             return "ollama".equals(provider) ? fallback : primary;
         }
     }
@@ -69,9 +69,11 @@ class ModelConfigTest {
         // anthropic/gemini/ollama 需各自厂商 SDK（运行时按需引入），此处不实例化。
         ModelProperties cfg = modelCfg("dashscope");
         assertInstanceOf(DashScopeChatModel.class,
-            modelConfig.buildByProvider("dashscope", "qwen-max", "sk", "", cfg));
+            modelConfig.buildByProvider("dashscope", "qwen-max", "sk", "", cfg,
+                ModelHttpEgress.deploymentTrusted()));
         assertInstanceOf(OpenAIChatModel.class,
-            modelConfig.buildByProvider("openai", "gpt-4o", "sk", "", cfg));
+            modelConfig.buildByProvider("openai", "gpt-4o", "sk", "", cfg,
+                ModelHttpEgress.deploymentTrusted()));
     }
 
     @Test

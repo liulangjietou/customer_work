@@ -17,7 +17,6 @@
         FROM ai_slo_alert
         WHERE tenant_id = #{tenantId} AND active_policy_id = #{policyId}
           AND status IN ('OPEN', 'ACKED')
-        LIMIT 1
         FOR UPDATE
     </select>
 

@@ -32,7 +32,8 @@ class DomesticModelProviderTest {
 
     private Model build(String provider, String modelName, Integer window) {
         return ChatModelFactory.build(provider, modelName, "test-key", null, false,
-            GenerateOptions.builder().build(), null, null, window);
+            GenerateOptions.builder().build(), null, null, window,
+            ModelHttpEgress.deploymentTrusted());
     }
 
     @Test
@@ -80,7 +81,8 @@ class DomesticModelProviderTest {
     @DisplayName("显式 base-url 覆盖官方默认端点")
     void explicitBaseUrlOverridesDefault() {
         Model model = ChatModelFactory.build(ModelProviders.GLM, "glm-4", "k",
-            "https://my-gateway.internal/v1", false, GenerateOptions.builder().build(), null, null, null);
+            "https://my-gateway.internal/v1", false, GenerateOptions.builder().build(), null, null, null,
+            ModelHttpEgress.deploymentTrusted());
 
         assertInstanceOf(OpenAIChatModel.class, model,
             "自建网关场景必须仍走 GLM 的专用 Formatter，而不是退回通用兼容路径");

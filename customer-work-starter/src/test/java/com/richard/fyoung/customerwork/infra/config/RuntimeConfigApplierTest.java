@@ -70,7 +70,7 @@ class RuntimeConfigApplierTest {
 
         assertFalse(accessState.isActive());
         assertSame(initial, mutableModel.current());
-        verify(modelConfig, never()).buildChain(any(), any(), any(), any());
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
         verify(customerServiceService).flushHotAgents();
     }
 
@@ -87,7 +87,7 @@ class RuntimeConfigApplierTest {
         ModelConfig modelConfig = mock(ModelConfig.class);
         Model newChain = mock(Model.class);
         when(newChain.getModelName()).thenReturn("new-chain");
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(newChain);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(newChain);
 
         Model initial = mock(Model.class);
         when(initial.getModelName()).thenReturn("old-chain");
@@ -124,7 +124,7 @@ class RuntimeConfigApplierTest {
     void buildFailureKeepsOldConfig() {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         ModelConfig modelConfig = mock(ModelConfig.class);
-        when(modelConfig.buildChain(any(), any(), any(), any()))
+        when(modelConfig.buildChain(any(), any(), any(), any(), any()))
             .thenThrow(new IllegalStateException("build boom"));
 
         Model initial = mock(Model.class);
@@ -171,7 +171,7 @@ class RuntimeConfigApplierTest {
         String oldProvider = properties.getModel().getProvider();
         ModelConfig modelConfig = mock(ModelConfig.class);
         Model newChain = mock(Model.class);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(newChain);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(newChain);
         Model initial = mock(Model.class);
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(initial);
         NacosPromptService prompt = new NacosPromptService(properties);
@@ -209,7 +209,7 @@ class RuntimeConfigApplierTest {
         bad.getModel().setName("");
 
         assertFalse(applier.apply(bad, null, null));
-        verify(modelConfig, never()).buildChain(any(), any(), any(), any());
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
         verify(css, never()).flushHotAgents();
     }
 
@@ -229,8 +229,8 @@ class RuntimeConfigApplierTest {
 
         assertFalse(applier.apply(dto, "real-secret", null));
 
-        verify(modelConfig, never()).buildChain(any(), any(), any(), any());
-        verify(modelConfig, never()).buildByProvider(any(), any(), any(), any(), any());
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
+        verify(modelConfig, never()).buildByProvider(any(), any(), any(), any(), any(), any());
         verify(customerServiceService, never()).flushHotAgents();
         assertSame(initial, mutableModel.current());
         assertEquals("dashscope", properties.getModel().getProvider());
@@ -241,7 +241,7 @@ class RuntimeConfigApplierTest {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         properties.getAgent().setMaxIters(10);
         ModelConfig modelConfig = mock(ModelConfig.class);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(mock(Model.class));
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(mock(Model.class));
         NacosPromptService prompt = new NacosPromptService(properties);
         CustomerServiceService customerServiceService = mock(CustomerServiceService.class);
@@ -276,7 +276,7 @@ class RuntimeConfigApplierTest {
         when(standard.getContextWindowSize()).thenReturn(8192);
         when(economy.getContextWindowSize()).thenReturn(4096);
         when(fallback.getContextWindowSize()).thenReturn(4096);
-        when(modelConfig.buildByProvider(any(), any(), any(), any(), any()))
+        when(modelConfig.buildByProvider(any(), any(), any(), any(), any(), any()))
             .thenReturn(standard, economy, fallback);
         Model initial = mock(Model.class);
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(initial);
@@ -321,8 +321,8 @@ class RuntimeConfigApplierTest {
         when(baseline.getContextWindowSize()).thenReturn(8192);
         when(control.getContextWindowSize()).thenReturn(8192);
         when(treatment.getContextWindowSize()).thenReturn(4096);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(baseline);
-        when(modelConfig.buildByProvider(any(), any(), any(), any(), any()))
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(baseline);
+        when(modelConfig.buildByProvider(any(), any(), any(), any(), any(), any()))
             .thenReturn(control, treatment);
         Model initial = mock(Model.class);
         MutableDelegatingModel mutableModel = new MutableDelegatingModel(initial);
@@ -342,9 +342,9 @@ class RuntimeConfigApplierTest {
         assertEquals(7L, experimentModel.spec().experimentId());
         assertEquals(3, experimentModel.spec().revision());
         verify(modelConfig).buildByProvider(eq("openai"), eq("control-model"), eq("control-key"),
-            eq("https://control.example.com"), any());
+            eq("https://control.example.com"), any(), any());
         verify(modelConfig).buildByProvider(eq("dashscope"), eq("treatment-model"), eq("treatment-key"),
-            eq("https://treatment.example.com"), any());
+            eq("https://treatment.example.com"), any(), any());
         verify(customerServiceService).flushHotAgents();
     }
 
@@ -355,8 +355,8 @@ class RuntimeConfigApplierTest {
         ModelConfig modelConfig = mock(ModelConfig.class);
         Model baseline = mock(Model.class);
         Model control = mock(Model.class);
-        when(modelConfig.buildChain(any(), any(), any(), any())).thenReturn(baseline);
-        when(modelConfig.buildByProvider(any(), any(), any(), any(), any()))
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(baseline);
+        when(modelConfig.buildByProvider(any(), any(), any(), any(), any(), any()))
             .thenReturn(control)
             .thenThrow(new IllegalStateException("treatment build failed"));
         Model initial = mock(Model.class);
@@ -432,5 +432,79 @@ class RuntimeConfigApplierTest {
     private ModelEndpointPolicy endpointPolicy() {
         return new ModelEndpointPolicy(List::of,
             host -> new InetAddress[] {InetAddress.getByAddress(new byte[] {93, (byte) 184, (byte) 216, 34})});
+    }
+
+    @Test
+    void publishedSamplingAndRetry_shouldTakeEffectAndNullShouldReturnToDeploymentBaseline() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        properties.getModel().setTemperature(0.4);
+        properties.getModel().setMaxTokens(900);
+        properties.getModel().setTopP(0.8);
+        properties.getModel().getRetry().setEnabled(true);
+        properties.getModel().getRetry().setMaxAttempts(4);
+        properties.getModel().getRetry().setBackoffMs(250);
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), endpointPolicy());
+
+        CustomerWorkRuntimeConfig tuned = sampleDto();
+        tuned.getModel().setTemperature(0.0);
+        tuned.getModel().setMaxTokens(2048);
+        tuned.getModel().setTopP(0.5);
+        CustomerWorkRuntimeConfig.Retry off = new CustomerWorkRuntimeConfig.Retry();
+        off.setEnabled(false);
+        tuned.setRetry(off);
+        assertTrue(applier.apply(tuned, "sk-plain", null));
+        assertEquals(0.0, properties.getModel().getTemperature());
+        assertEquals(2048, properties.getModel().getMaxTokens());
+        assertEquals(0.5, properties.getModel().getTopP());
+        assertFalse(properties.getModel().getRetry().isEnabled(), "显式关闭必须覆盖部署配置");
+        assertEquals(new ModelSampling(0.0, 2048, 0.5), properties.getModel().publishedSampling());
+
+        assertTrue(applier.apply(sampleDto(), "sk-plain", null));
+        assertEquals(0.4, properties.getModel().getTemperature(), "清空后回到部署基线，不能停在上次热值");
+        assertEquals(900, properties.getModel().getMaxTokens());
+        assertEquals(0.8, properties.getModel().getTopP());
+        assertTrue(properties.getModel().getRetry().isEnabled(), "未下发重试时不能关掉部署方开启的重试");
+        assertEquals(4, properties.getModel().getRetry().getMaxAttempts());
+        assertEquals(250, properties.getModel().getRetry().getBackoffMs());
+        assertTrue(properties.getModel().publishedSampling().isEmpty());
+    }
+
+    /** baseUrl 留空时实际会请求厂商默认端点，它同样要过白名单，否则留空就是一条绕过路径。 */
+    @Test
+    void blankEndpoint_shouldStillBeCheckedAgainstAllowlist() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
+        ModelEndpointPolicy allowlisted = new ModelEndpointPolicy(() -> List.of("api.example.com"),
+            host -> new InetAddress[] {InetAddress.getByAddress(new byte[] {93, (byte) 184, (byte) 216, 34})});
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), allowlisted);
+
+        assertTrue(applier.apply(sampleDto(), "sk-plain", null), "名单内的显式端点应放行");
+        CustomerWorkRuntimeConfig blank = sampleDto();
+        blank.getModel().setBaseUrl("");
+        assertFalse(applier.apply(blank, "sk-plain", null));
+        verify(modelConfig).buildChain(any(), any(), any(), any(), any());
+    }
+
+    /** ollama 的默认端点是本机地址，热配置不得借留空 baseUrl 指向它。 */
+    @Test
+    void blankOllamaEndpoint_shouldBeRejectedFromRuntimeConfig() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), new ModelEndpointPolicy(List::of));
+        CustomerWorkRuntimeConfig dto = sampleDto();
+        dto.getModel().setProvider("ollama");
+        dto.getModel().setBaseUrl("");
+
+        assertFalse(applier.apply(dto, null, null));
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
     }
 }

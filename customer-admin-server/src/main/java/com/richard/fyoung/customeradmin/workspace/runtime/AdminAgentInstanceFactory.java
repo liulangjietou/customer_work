@@ -814,8 +814,13 @@ public class AdminAgentInstanceFactory {
      * 按智能体主备模型配置构建运行时 {@link Model}：无备用模型时行为与旧逻辑完全一致（直接返回单个主模型，
      * 不包 {@link AdminFailoverModel}）；有备用模型时按 {@code sort_order} 组装有序候选（主在前备在后）包成
      * {@link AdminFailoverModel}，运行时主模型失败自动按序切备并带熔断记忆。
+     * 智能体自己的采样参数与重试包在整条链外层，与发布到客服端后的口径一致。
      */
     private Model buildAgentModel(AiAgent agent) {
+        return agent.modelCallTuning().applyTo(buildModelChain(agent));
+    }
+
+    private Model buildModelChain(AiAgent agent) {
         if (agent.getModelRoutePolicyId() != null) {
             return buildPolicyModel(agent);
         }

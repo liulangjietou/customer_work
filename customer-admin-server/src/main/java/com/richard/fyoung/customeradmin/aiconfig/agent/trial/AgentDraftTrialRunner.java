@@ -83,8 +83,8 @@ public class AgentDraftTrialRunner {
     public TrialResult run(FrozenAgentDraft draft, AgentDraftTrialRecord accepted,
                            AgentInvocationIdentity identity) throws TimeoutException {
         long started = System.currentTimeMillis();
-        var model = models.build(draft);
         var configuration = draft.configuration();
+        var model = configuration.modelCallTuning().applyTo(models.build(draft));
         try (var toolkit = new ManagedToolkit()) {
             var reads = new AgentDraftReadonlyTools(resources, draft, identity);
             toolkit.registerTool(reads);

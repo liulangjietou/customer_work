@@ -3,6 +3,7 @@ package com.richard.fyoung.customerwork.capability.eval;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkRuntimeConfig;
+import com.richard.fyoung.customerwork.infra.config.ModelSampling;
 import com.richard.fyoung.customerwork.infra.config.properties.McpProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.ModelProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.RagProperties;
@@ -88,6 +89,10 @@ public record EvalVersionBinding(
             fallback != null && fallback.isEnabled() ? fallback.getProvider() : "",
             fallback != null && fallback.isEnabled() ? fallback.getName() : "",
             fallback != null && fallback.isEnabled() ? fallback.getBaseUrl() : "");
+        if (model != null) {
+            modelVersion = withSampling(modelVersion,
+                new ModelSampling(model.getTemperature(), model.getMaxTokens(), model.getTopP()));
+        }
         if (runtime.getRoutingPolicy() != null) {
             modelVersion = EvalFingerprint.of(
                 "runtime-model-policy-v1", modelVersion, runtimeRouteVersion(runtime.getRoutingPolicy()));
@@ -158,12 +163,19 @@ public record EvalVersionBinding(
 
     private static String modelVersion(ModelProperties model) {
         ModelProperties.Fallback fallback = model.getFallback();
-        return EvalFingerprint.of(
+        return withSampling(EvalFingerprint.of(
             "runtime-model-v1", model.getProvider(), model.getName(), model.getBaseUrl(),
             fallback.isEnabled(),
             fallback.isEnabled() ? fallback.getProvider() : "",
             fallback.isEnabled() ? fallback.getName() : "",
-            fallback.isEnabled() ? fallback.getBaseUrl() : "");
+            fallback.isEnabled() ? fallback.getBaseUrl() : ""), model.publishedSampling());
+    }
+
+    /** 只有控制面显式指定过采样参数才并入指纹，未指定时与历史指纹保持一致。 */
+    private static String withSampling(String modelVersion, ModelSampling sampling) {
+        return sampling.isEmpty() ? modelVersion
+            : EvalFingerprint.of("runtime-model-sampling-v1", modelVersion,
+                sampling.temperature(), sampling.maxTokens(), sampling.topP());
     }
 
     private static String knowledgeVersion(RagProperties rag) {

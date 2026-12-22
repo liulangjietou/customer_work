@@ -38,6 +38,19 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-23 发布闭环补齐（Admin 用掉 **V116**、下一版本从 **V117** 核对；客服端仍从 **V32**）：全模块 BUILD SUCCESS，
+  starter 2475/2 skip、app-server 319、customer-channel 94、admin 2336/1 skip、gateway 1，**合计 5225**
+  （排除 `RedisSessionPersistenceTest`；admin 与其余模块分两份克隆并行跑）。五条约定：
+  ① **加锁查询不要写 `LIMIT n FOR UPDATE`**：租户拦截器改写后变成 `FOR UPDATE LIMIT n`，MySQL 报语法错误。
+  发布回执与 SLO 告警因此在多租户模式下一直写不进去；Mapper 测试没挂租户拦截器，全绿也照不出来。
+  `LockingQueryTenantRewriteContractTest` 守着；**Mapper 集成测试要挂上与线上一致的拦截器**；
+  ② **给机器调用的接口不能沿用「异常也返回 200」的全局约定**：对方只看状态码，200 就等于已送达、不再重试。
+  `RuntimeConfigAckController` 自带异常处理，新增同类回调接口照办；
+  ③ **热配置里「留空」是回到部署基线，不是保持上次的值，也不是关闭**：重试要关必须下发 `enabled=false`（后台填 0）；
+  ④ **新增模型厂商必须接 `ModelHttpEgress`**，否则推理请求绕过出网约束；`ModelHttpEgressContractTest` 逐厂商断言。
+  Anthropic / Gemini 靠替换 SDK 内部客户端实现，升级 SDK 先跑它；
+  ⑤ 改发布、回执、签名、灰度任一环节，跑 `RuntimePublishNacosDrillTest`（需 Nacos + MySQL，不可达会跳过，看清是否真跑了）。
+
 - 2026-12-22 依赖升级（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：MyBatis-Plus 3.5.17、nacos-client 3.2.3、
   jacoco 0.8.15、两个前端与 GitHub Actions。全模块 BUILD SUCCESS，starter 2429/2 skip、app-server 319、
   customer-channel 94、admin 2322/1 skip、gateway 1，**合计 5165**（排除 `RedisSessionPersistenceTest`；

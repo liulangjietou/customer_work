@@ -116,4 +116,17 @@ class AgentCallMetaFactoryTest {
         assertNotEquals(firstVersion, changedEndpoint.lineage().versionBinding().modelVersion(),
             "推理端点版本变化必须产生新指纹");
     }
+
+    @Test
+    void build_shouldChangeAgentVersionWhenSamplingIsConfigured() {
+        AiAgent agent = new AiAgent();
+        agent.setAgentCode("coder");
+        when(agentMapper.selectOne(any())).thenReturn(agent);
+        String before = factory.build("coder", AgentCallSessionType.CHAT, "你好")
+            .lineage().versionBinding().agentVersion();
+        agent.setTemperature(0.1);
+        String after = factory.build("coder", AgentCallSessionType.CHAT, "你好")
+            .lineage().versionBinding().agentVersion();
+        assertNotEquals(before, after);
+    }
 }

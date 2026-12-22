@@ -165,3 +165,50 @@ test('配置选项按资源查看权限加载，无权资源不阻塞已授权�
   await expect(page.getByRole('option', { name: '模型 A', exact: true })).toBeVisible()
   expect(denied).toEqual([])
 })
+
+test('模型调用参数可填写、关闭重试时清空等待时间，留空项按未设置提交', async ({ page }, testInfo) => {
+  let saved: Record<string, unknown> | undefined
+  await page.route('**/api/aiconfig/model/11/test-connectivity', (route) =>
+    route.fulfill({ json: { code: 0, data: { testStatus: 1, message: '成功' } } }),
+  )
+  await page.route(
+    (url) => url.pathname === '/api/aiconfig/agent',
+    (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      saved = route.request().postDataJSON()
+      return route.fulfill({ json: { code: 0, data: 91 } })
+    },
+  )
+  await page.goto('/aiconfig/agent')
+  await openCreate(page)
+  await page.getByRole('textbox', { name: '名称' }).fill('参数智能体')
+  await page.getByRole('textbox', { name: '编码' }).fill('param-agent')
+  await selectModel(page, '模型 A')
+  await page.getByRole('button', { name: '高级参数' }).click()
+
+  const field = (label: string) =>
+    page.locator('.advanced-params .el-form-item').filter({ hasText: label }).locator('input')
+  await expect(field('重试等待（毫秒）')).toBeDisabled()
+  await field('采样温度').fill('0.3')
+  await field('最大输出 token').fill('2048')
+  await field('模型重试次数').fill('2')
+  await field('模型重试次数').blur()
+  await field('重试等待（毫秒）').fill('800')
+  await field('重试等待（毫秒）').blur()
+  await field('采样温度').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('model-call-params.png') })
+
+  await field('模型重试次数').fill('0')
+  await field('模型重试次数').blur()
+  await expect(field('重试等待（毫秒）')).toBeDisabled()
+  await expect(field('重试等待（毫秒）')).toHaveValue('')
+  await page.getByRole('button', { name: '保存智能体', exact: true }).first().click()
+
+  await expect.poll(() => saved).toMatchObject({
+    temperature: 0.3,
+    maxTokens: 2048,
+    topP: null,
+    modelRetryAttempts: 0,
+    modelRetryBackoffMs: null,
+  })
+})
