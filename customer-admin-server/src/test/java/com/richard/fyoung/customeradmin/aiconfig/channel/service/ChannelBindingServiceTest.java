@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.aiconfig.channel.service;
 
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.richard.fyoung.customeradmin.aiconfig.agent.entity.AiAgent;
 import com.richard.fyoung.customeradmin.aiconfig.agent.mapper.AiAgentMapper;
 import com.richard.fyoung.customeradmin.aiconfig.channel.dto.ChannelBindingSaveRequest;
@@ -10,6 +11,9 @@ import com.richard.fyoung.customeradmin.aiconfig.channel.publish.entity.RuntimeP
 import com.richard.fyoung.customeradmin.aiconfig.channel.publish.mapper.RuntimePublishTaskMapper;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +32,12 @@ import static org.mockito.Mockito.never;
  * @author owlzhangfq@gmail.com
  */
 class ChannelBindingServiceTest {
+
+    /** 条件构造器的 in(...) 会立即解析列名，不启动容器时需自行加载实体元数据。 */
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), RuntimePublishTask.class);
+    }
 
     private AiChannelBindingMapper bindingMapper;
     private AiAgentMapper agentMapper;
