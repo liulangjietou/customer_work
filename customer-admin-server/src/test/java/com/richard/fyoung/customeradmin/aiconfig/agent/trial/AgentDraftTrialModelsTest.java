@@ -132,7 +132,8 @@ class AgentDraftTrialModelsTest {
 
     private AgentSaveRequest configuration(List<Long> backups, Long policy) {
         return new AgentSaveRequest("试用", "trial", 1L, backups, List.of(), List.of(), List.of(), "规则", List.of("chat"),
-            null, 1, List.of(), null, null, null, null, null, List.of(), policy);
+            null, 1, List.of(), null, null, null, null, null, List.of(), policy,
+            null, null, null, null, null);
     }
 
     private FrozenAgentDraft draft(List<FrozenKnowledgeModel> selected, com.richard.fyoung.customerwork.core.model.routing.PolicyRouteSpec routing) {

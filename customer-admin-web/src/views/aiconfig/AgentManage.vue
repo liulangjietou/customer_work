@@ -161,6 +161,11 @@ const TOOL_TIMEOUT_SECONDS_RANGE = { min: 1, max: 3600 }
 const TOOL_MAX_ATTEMPTS_RANGE = { min: 1, max: 10 }
 const COMPRESS_TRIGGER_MSGS_RANGE = { min: 2, max: 1000 }
 const COMPRESS_KEEP_MSGS_RANGE = { min: 0, max: 500 }
+const TEMPERATURE_RANGE = { min: 0, max: 2 }
+const MAX_TOKENS_RANGE = { min: 1, max: 131072 }
+const TOP_P_RANGE = { min: 0.01, max: 1 }
+const MODEL_RETRY_ATTEMPTS_RANGE = { min: 0, max: 5 }
+const MODEL_RETRY_BACKOFF_MS_RANGE = { min: 100, max: 10000 }
 
 const editorVisible = ref(false)
 const editorMode = ref<'create' | 'edit'>('create')
@@ -186,6 +191,11 @@ const form = reactive<AgentSaveRequest>({
   toolMaxAttempts: null,
   compressTriggerMsgs: null,
   compressKeepMsgs: null,
+  temperature: null,
+  maxTokens: null,
+  topP: null,
+  modelRetryAttempts: null,
+  modelRetryBackoffMs: null,
 })
 
 const draftWorkflow = useAgentDraftWorkflow(form, editorVisible, editingId, saving)
@@ -306,6 +316,14 @@ const subAgentSelectOptions = computed(() =>
   agentOptions.value.filter((a) => a.status === 1 && a.id !== editingId.value),
 )
 
+// 重试关闭后等待时间输入框被禁用，同步清空，避免残留值让保存被后端拒绝
+watch(
+  () => form.modelRetryAttempts,
+  (attempts) => {
+    if (!attempts) form.modelRetryBackoffMs = null
+  },
+)
+
 watch(showSubAgentSelect, (visible) => {
   if (!visible) {
     form.subAgentIds = []
@@ -411,6 +429,11 @@ function openCreate() {
     toolMaxAttempts: null,
     compressTriggerMsgs: null,
     compressKeepMsgs: null,
+    temperature: null,
+    maxTokens: null,
+    topP: null,
+    modelRetryAttempts: null,
+    modelRetryBackoffMs: null,
   })
   originalModelId.value = null
   primaryTestState.value = 'untested'
@@ -447,6 +470,11 @@ function openEdit(row: AgentVO) {
     toolMaxAttempts: row.toolMaxAttempts ?? null,
     compressTriggerMsgs: row.compressTriggerMsgs ?? null,
     compressKeepMsgs: row.compressKeepMsgs ?? null,
+    temperature: row.temperature ?? null,
+    maxTokens: row.maxTokens ?? null,
+    topP: row.topP ?? null,
+    modelRetryAttempts: row.modelRetryAttempts ?? null,
+    modelRetryBackoffMs: row.modelRetryBackoffMs ?? null,
   })
   originalModelId.value = row.modelId
   // 未改动主模型视为已通过历史校验，无需强制重测
@@ -1171,6 +1199,62 @@ onMounted(() => {
                     :max="COMPRESS_KEEP_MSGS_RANGE.max"
                     :value-on-clear="null"
                     placeholder="默认 10"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+                <el-form-item label="采样温度">
+                  <el-input-number
+                    v-model="form.temperature"
+                    :min="TEMPERATURE_RANGE.min"
+                    :max="TEMPERATURE_RANGE.max"
+                    :step="0.1"
+                    :precision="2"
+                    :value-on-clear="null"
+                    placeholder="默认沿用部署配置"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+                <el-form-item label="最大输出 token">
+                  <el-input-number
+                    v-model="form.maxTokens"
+                    :min="MAX_TOKENS_RANGE.min"
+                    :max="MAX_TOKENS_RANGE.max"
+                    :value-on-clear="null"
+                    placeholder="默认沿用部署配置"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+                <el-form-item label="采样 topP">
+                  <el-input-number
+                    v-model="form.topP"
+                    :min="TOP_P_RANGE.min"
+                    :max="TOP_P_RANGE.max"
+                    :step="0.1"
+                    :precision="2"
+                    :value-on-clear="null"
+                    placeholder="默认沿用部署配置"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+                <el-form-item label="模型重试次数">
+                  <el-input-number
+                    v-model="form.modelRetryAttempts"
+                    :min="MODEL_RETRY_ATTEMPTS_RANGE.min"
+                    :max="MODEL_RETRY_ATTEMPTS_RANGE.max"
+                    :value-on-clear="null"
+                    placeholder="默认沿用部署配置，0 为关闭"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+                <el-form-item label="重试等待（毫秒）">
+                  <el-input-number
+                    v-model="form.modelRetryBackoffMs"
+                    :min="MODEL_RETRY_BACKOFF_MS_RANGE.min"
+                    :max="MODEL_RETRY_BACKOFF_MS_RANGE.max"
+                    :step="100"
+                    :disabled="!form.modelRetryAttempts"
+                    :value-on-clear="null"
+                    placeholder="默认 500"
                     style="width: 100%"
                   />
                 </el-form-item>

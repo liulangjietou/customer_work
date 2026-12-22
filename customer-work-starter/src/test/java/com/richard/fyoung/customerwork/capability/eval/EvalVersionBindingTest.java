@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.capability.eval;
 
+import com.richard.fyoung.customerwork.infra.config.ModelSampling;
 import com.richard.fyoung.customerwork.capability.prompt.PromptVersion;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkRuntimeConfig;
@@ -191,5 +192,24 @@ class EvalVersionBindingTest {
         experiment.setControl(control);
         experiment.setTreatment(treatment);
         return experiment;
+    }
+
+    /** 采样参数会改变答案：候选与运行侧必须算出同一指纹，而未显式指定时保持历史指纹不变。 */
+    @Test
+    void publishedSampling_shouldChangeModelVersionOnBothSidesConsistently() {
+        String prompt = "你是企业客服";
+        CustomerWorkProperties running = properties();
+        CustomerWorkRuntimeConfig candidate = runtime(running, prompt);
+        String untouched = EvalVersionBinding.fromRuntimeConfig(candidate).modelVersion();
+        running.getModel().setTemperature(0.9);
+        assertEquals(untouched, EvalVersionBinding.fromProperties(running, EvalType.INTENT,
+            "p", "ignored", "r").modelVersion(), "yml 基线不参与指纹");
+
+        candidate.getModel().setTemperature(0.1);
+        String tuned = EvalVersionBinding.fromRuntimeConfig(candidate).modelVersion();
+        assertNotEquals(untouched, tuned);
+        running.getModel().recordPublishedSampling(new ModelSampling(0.1, null, null));
+        assertEquals(tuned, EvalVersionBinding.fromProperties(running, EvalType.INTENT,
+            "p", "ignored", "r").modelVersion());
     }
 }

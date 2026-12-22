@@ -72,4 +72,62 @@ class ResilientChatModelTest {
         org.junit.jupiter.api.Assertions.assertFalse(
             ResilientChatModel.isRetryable(new RuntimeException("400 invalid_api_key")));
     }
+
+    /** 已经吐过分片再从头重试，用户会看到两段开头拼在一起。 */
+    @Test
+    void stream_shouldNotRetry_afterFirstChunkEmitted() {
+        Model delegate = mock(Model.class);
+        ChatResponse first = mock(ChatResponse.class);
+        when(delegate.stream(any(), any(), any()))
+            .thenReturn(Flux.concat(Flux.just(first), Flux.error(new RuntimeException("connection reset"))));
+
+        StepVerifier.create(new ResilientChatModel(delegate, 3, 10)
+                .stream(List.<Msg>of(), List.<ToolSchema>of(), GenerateOptions.builder().build()))
+            .expectNext(first)
+            .expectErrorMatches(e -> "connection reset".equals(e.getMessage()))
+            .verify();
+        org.mockito.Mockito.verify(delegate).stream(any(), any(), any());
+    }
+
+    @Test
+    void capabilities_shouldDelegateInsteadOfFallingBackToInterfaceDefaults() {
+        Model delegate = mock(Model.class);
+        when(delegate.getContextWindowSize()).thenReturn(8192);
+        when(delegate.supportsNativeStructuredOutput()).thenReturn(true);
+        when(delegate.supportsNativeStructuredOutputWithTools()).thenReturn(true);
+        when(delegate.supportsToolChoiceSpecific()).thenReturn(true);
+        Model model = new ModelCallTuning(new ModelSampling(0.2, null, null), 2, null).applyTo(delegate);
+
+        assertEquals(8192, model.getContextWindowSize());
+        org.junit.jupiter.api.Assertions.assertTrue(model.supportsNativeStructuredOutput());
+        org.junit.jupiter.api.Assertions.assertTrue(model.supportsNativeStructuredOutputWithTools());
+        org.junit.jupiter.api.Assertions.assertTrue(model.supportsToolChoiceSpecific());
+    }
+
+    @Test
+    void tuning_shouldSupplyDefaultsButLetPerCallOptionsWin() {
+        Model delegate = mock(Model.class);
+        when(delegate.stream(any(), any(), any())).thenReturn(Flux.empty());
+        Model tuned = new ModelCallTuning(new ModelSampling(0.2, 2048, 0.6), null, null).applyTo(delegate);
+
+        tuned.stream(List.of(), List.of(), GenerateOptions.builder().temperature(0.9).build()).blockLast();
+        tuned.stream(List.of(), List.of(), null).blockLast();
+
+        var captor = org.mockito.ArgumentCaptor.forClass(GenerateOptions.class);
+        org.mockito.Mockito.verify(delegate, org.mockito.Mockito.times(2)).stream(any(), any(), captor.capture());
+        GenerateOptions explicit = captor.getAllValues().get(0);
+        assertEquals(0.9, explicit.getTemperature(), "单次调用显式指定的参数优先");
+        assertEquals(2048, explicit.getMaxTokens());
+        assertEquals(0.6, explicit.getTopP());
+        assertEquals(0.2, captor.getAllValues().get(1).getTemperature());
+    }
+
+    @Test
+    void emptyTuning_shouldKeepOriginalModel() {
+        Model delegate = mock(Model.class);
+        org.junit.jupiter.api.Assertions.assertSame(delegate,
+            new ModelCallTuning(ModelSampling.NONE, null, null).applyTo(delegate));
+        org.junit.jupiter.api.Assertions.assertSame(delegate,
+            new ModelCallTuning(ModelSampling.NONE, 0, null).applyTo(delegate), "0 次即不重试");
+    }
 }

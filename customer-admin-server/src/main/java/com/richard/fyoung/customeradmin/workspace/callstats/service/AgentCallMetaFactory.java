@@ -8,6 +8,7 @@ import com.richard.fyoung.customeradmin.aiconfig.model.entity.AiModelConfig;
 import com.richard.fyoung.customeradmin.aiconfig.model.service.ModelConfigAccess;
 import com.richard.fyoung.customeradmin.aiconfig.model.service.ModelRoutingPolicyRuntimeAccess;
 import com.richard.fyoung.customeradmin.workspace.runtime.AdminAgentInstanceFactory;
+import com.richard.fyoung.customerwork.infra.config.ModelSampling;
 import com.richard.fyoung.customerwork.capability.eval.EvalFingerprint;
 import com.richard.fyoung.customerwork.capability.eval.EvalVersionBinding;
 import com.richard.fyoung.customerwork.capability.prompt.PromptVersion;
@@ -137,6 +138,12 @@ public class AgentCallMetaFactory {
             agent.getToolMaxAttempts(),
             agent.getCompressTriggerMsgs(),
             agent.getCompressKeepMsgs());
+        ModelSampling sampling = agent.modelCallTuning().sampling();
+        if (!sampling.isEmpty()) {
+            // 只在显式指定时并入，未指定的智能体版本号与历史记录保持一致
+            agentVersion = EvalFingerprint.of("admin-agent-sampling-v1", agentVersion,
+                sampling.temperature(), sampling.maxTokens(), sampling.topP());
+        }
         AgentArtifactVersionResolver.ArtifactVersions artifacts = resolveArtifacts(agent.getId());
         EvalVersionBinding binding = new EvalVersionBinding(
             "", "", modelVersion, promptVersion, agentVersion,

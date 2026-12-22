@@ -13,6 +13,7 @@ import reactor.util.retry.Retry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 带重试的模型包装（对应「生产健壮性 · 重试/退避」）。
@@ -20,6 +21,9 @@ import java.util.Locale;
  * <p>实现统一 {@link Model} 抽象，对底层模型调用按指数退避重试，缓解瞬时网络抖动 / 限流，
  * 提升高可用。基于 Reactor 的 {@code retryWhen}，无需额外依赖。可与
  * {@link com.richard.fyoung.customerwork.core.model.failover.FailoverModel} 叠加（先重试，仍失败再切备）。</p>
+ *
+ * <p><b>只在第一个分片到达之前重试</b>：答复逐片上屏，已经吐过内容再从头调用一次，用户会看到两段开头
+ * 拼在一起。中途断流时把错误交给上层做截断或兜底文案。</p>
  * @author owlzhangfq@gmail.com
  */
 public class ResilientChatModel implements Model {
@@ -27,6 +31,7 @@ public class ResilientChatModel implements Model {
     private static final Logger log = LoggerFactory.getLogger(ResilientChatModel.class);
 
     private final Model delegate;
+    /** 首次调用失败之后最多再试几次。 */
     private final int maxAttempts;
     private final Duration backoff;
 
@@ -38,15 +43,19 @@ public class ResilientChatModel implements Model {
 
     @Override
     public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
-        // defer：每次重试重新发起底层调用（而非重订阅同一个已失败的流）
-        return Flux.defer(() -> delegate.stream(messages, tools, options))
-            .retryWhen(Retry.backoff(maxAttempts, backoff)
-                .maxBackoff(MAX_BACKOFF)        // 退避封顶，避免长尾等待
-                .jitter(0.3)                    // 抖动，避免重试惊群
-                .filter(ResilientChatModel::isRetryable)   // 只重试瞬时/服务端类错误
-                .doBeforeRetry(rs -> log.info("[Model] retrying call after failure, code={}, attempt={}",
-                    "MODEL_RETRY", rs.totalRetries() + 1,
-                    rs.failure() == null ? "?" : rs.failure().getMessage())));
+        return Flux.defer(() -> {
+            AtomicBoolean emitted = new AtomicBoolean();
+            // 内层 defer：每次重试重新发起底层调用（而非重订阅同一个已失败的流）
+            return Flux.defer(() -> delegate.stream(messages, tools, options))
+                .doOnNext(chunk -> emitted.set(true))
+                .retryWhen(Retry.backoff(maxAttempts, backoff)
+                    .maxBackoff(MAX_BACKOFF)        // 退避封顶，避免长尾等待
+                    .jitter(0.3)                    // 抖动，避免重试惊群
+                    .filter(error -> !emitted.get() && isRetryable(error))   // 只重试瞬时/服务端类错误
+                    .doBeforeRetry(rs -> log.info("[Model] retrying call after failure, code={}, attempt={}, reason={}",
+                        "MODEL_RETRY", rs.totalRetries() + 1,
+                        rs.failure() == null ? "?" : rs.failure().getMessage())));
+        });
     }
 
     /**
@@ -81,6 +90,28 @@ public class ResilientChatModel implements Model {
     @Override
     public String getModelName() {
         return delegate.getModelName();
+    }
+
+    // 能力声明必须逐个转发：接口默认值是「不支持 / 窗口为 0」，漏转发会让开启重试后的路由候选被当成零窗口
+
+    @Override
+    public boolean supportsNativeStructuredOutput() {
+        return delegate.supportsNativeStructuredOutput();
+    }
+
+    @Override
+    public boolean supportsNativeStructuredOutputWithTools() {
+        return delegate.supportsNativeStructuredOutputWithTools();
+    }
+
+    @Override
+    public boolean supportsToolChoiceSpecific() {
+        return delegate.supportsToolChoiceSpecific();
+    }
+
+    @Override
+    public int getContextWindowSize() {
+        return delegate.getContextWindowSize();
     }
 
     private static final Duration MAX_BACKOFF = Duration.ofSeconds(30);

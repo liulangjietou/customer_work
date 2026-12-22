@@ -433,4 +433,78 @@ class RuntimeConfigApplierTest {
         return new ModelEndpointPolicy(List::of,
             host -> new InetAddress[] {InetAddress.getByAddress(new byte[] {93, (byte) 184, (byte) 216, 34})});
     }
+
+    @Test
+    void publishedSamplingAndRetry_shouldTakeEffectAndNullShouldReturnToDeploymentBaseline() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        properties.getModel().setTemperature(0.4);
+        properties.getModel().setMaxTokens(900);
+        properties.getModel().setTopP(0.8);
+        properties.getModel().getRetry().setEnabled(true);
+        properties.getModel().getRetry().setMaxAttempts(4);
+        properties.getModel().getRetry().setBackoffMs(250);
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), endpointPolicy());
+
+        CustomerWorkRuntimeConfig tuned = sampleDto();
+        tuned.getModel().setTemperature(0.0);
+        tuned.getModel().setMaxTokens(2048);
+        tuned.getModel().setTopP(0.5);
+        CustomerWorkRuntimeConfig.Retry off = new CustomerWorkRuntimeConfig.Retry();
+        off.setEnabled(false);
+        tuned.setRetry(off);
+        assertTrue(applier.apply(tuned, "sk-plain", null));
+        assertEquals(0.0, properties.getModel().getTemperature());
+        assertEquals(2048, properties.getModel().getMaxTokens());
+        assertEquals(0.5, properties.getModel().getTopP());
+        assertFalse(properties.getModel().getRetry().isEnabled(), "显式关闭必须覆盖部署配置");
+        assertEquals(new ModelSampling(0.0, 2048, 0.5), properties.getModel().publishedSampling());
+
+        assertTrue(applier.apply(sampleDto(), "sk-plain", null));
+        assertEquals(0.4, properties.getModel().getTemperature(), "清空后回到部署基线，不能停在上次热值");
+        assertEquals(900, properties.getModel().getMaxTokens());
+        assertEquals(0.8, properties.getModel().getTopP());
+        assertTrue(properties.getModel().getRetry().isEnabled(), "未下发重试时不能关掉部署方开启的重试");
+        assertEquals(4, properties.getModel().getRetry().getMaxAttempts());
+        assertEquals(250, properties.getModel().getRetry().getBackoffMs());
+        assertTrue(properties.getModel().publishedSampling().isEmpty());
+    }
+
+    /** baseUrl 留空时实际会请求厂商默认端点，它同样要过白名单，否则留空就是一条绕过路径。 */
+    @Test
+    void blankEndpoint_shouldStillBeCheckedAgainstAllowlist() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
+        ModelEndpointPolicy allowlisted = new ModelEndpointPolicy(() -> List.of("api.example.com"),
+            host -> new InetAddress[] {InetAddress.getByAddress(new byte[] {93, (byte) 184, (byte) 216, 34})});
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), allowlisted);
+
+        assertTrue(applier.apply(sampleDto(), "sk-plain", null), "名单内的显式端点应放行");
+        CustomerWorkRuntimeConfig blank = sampleDto();
+        blank.getModel().setBaseUrl("");
+        assertFalse(applier.apply(blank, "sk-plain", null));
+        verify(modelConfig).buildChain(any(), any(), any(), any(), any());
+    }
+
+    /** ollama 的默认端点是本机地址，热配置不得借留空 baseUrl 指向它。 */
+    @Test
+    void blankOllamaEndpoint_shouldBeRejectedFromRuntimeConfig() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), new ModelEndpointPolicy(List::of));
+        CustomerWorkRuntimeConfig dto = sampleDto();
+        dto.getModel().setProvider("ollama");
+        dto.getModel().setBaseUrl("");
+
+        assertFalse(applier.apply(dto, null, null));
+        verify(modelConfig, never()).buildChain(any(), any(), any(), any(), any());
+    }
 }

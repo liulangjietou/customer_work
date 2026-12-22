@@ -90,6 +90,16 @@ public class AgentService {
     private static final int COMPRESS_TRIGGER_MSGS_MAX = 1000;
     private static final int COMPRESS_KEEP_MSGS_MIN = 0;
     private static final int COMPRESS_KEEP_MSGS_MAX = 500;
+    private static final double TEMPERATURE_MIN = 0;
+    private static final double TEMPERATURE_MAX = 2;
+    private static final int MAX_TOKENS_MIN = 1;
+    private static final int MAX_TOKENS_MAX = 131072;
+    private static final double TOP_P_MIN = 0.01;
+    private static final double TOP_P_MAX = 1;
+    private static final int MODEL_RETRY_ATTEMPTS_MIN = 0;
+    private static final int MODEL_RETRY_ATTEMPTS_MAX = 5;
+    private static final int MODEL_RETRY_BACKOFF_MS_MIN = 100;
+    private static final int MODEL_RETRY_BACKOFF_MS_MAX = 10000;
 
     private final AiAgentMapper agentMapper;
     private final AiAgentMcpMapper agentMcpMapper;
@@ -357,6 +367,14 @@ public class AgentService {
             && request.compressKeepMsgs() >= request.compressTriggerMsgs()) {
             throw new BizException(ResultCode.PARAM_INVALID, "compressKeepMsgs 必须小于 compressTriggerMsgs");
         }
+        checkRange(request.temperature(), TEMPERATURE_MIN, TEMPERATURE_MAX, "temperature");
+        checkRange(request.maxTokens(), MAX_TOKENS_MIN, MAX_TOKENS_MAX, "maxTokens");
+        checkRange(request.topP(), TOP_P_MIN, TOP_P_MAX, "topP");
+        checkRange(request.modelRetryAttempts(), MODEL_RETRY_ATTEMPTS_MIN, MODEL_RETRY_ATTEMPTS_MAX, "modelRetryAttempts");
+        checkRange(request.modelRetryBackoffMs(), MODEL_RETRY_BACKOFF_MS_MIN, MODEL_RETRY_BACKOFF_MS_MAX, "modelRetryBackoffMs");
+        if (request.modelRetryBackoffMs() != null && !request.modelCallTuning().retryEnabled()) {
+            throw new BizException(ResultCode.PARAM_INVALID, "填写重试等待时间前需先设置大于 0 的模型重试次数");
+        }
     }
 
     /** 子智能体多选校验：勾选 subagent 能力后必须至少选一个（避免空转配置）；反之选了子智能体也必须勾能力；每个 id 真实存在且不含自身（update 场景）。 */
@@ -377,6 +395,13 @@ public class AgentService {
         }
         if (agentMapper.selectBatchIds(request.subAgentIds()).size() != request.subAgentIds().size()) {
             throw new BizException(ResultCode.PARAM_INVALID, "存在无效的 subAgentIds");
+        }
+    }
+
+    private void checkRange(Double value, double min, double max, String fieldName) {
+        // 取反写法让 NaN 也落入拒绝分支
+        if (value != null && !(value >= min && value <= max)) {
+            throw new BizException(ResultCode.PARAM_INVALID, fieldName + " 取值范围 [" + min + ", " + max + "]");
         }
     }
 
@@ -491,6 +516,11 @@ public class AgentService {
         agent.setToolMaxAttempts(request.toolMaxAttempts());
         agent.setCompressTriggerMsgs(request.compressTriggerMsgs());
         agent.setCompressKeepMsgs(request.compressKeepMsgs());
+        agent.setTemperature(request.temperature());
+        agent.setMaxTokens(request.maxTokens());
+        agent.setTopP(request.topP());
+        agent.setModelRetryAttempts(request.modelRetryAttempts());
+        agent.setModelRetryBackoffMs(request.modelRetryBackoffMs());
     }
 
     private AgentVO toVo(AiAgent agent) {
@@ -526,6 +556,11 @@ public class AgentService {
         vo.setToolMaxAttempts(agent.getToolMaxAttempts());
         vo.setCompressTriggerMsgs(agent.getCompressTriggerMsgs());
         vo.setCompressKeepMsgs(agent.getCompressKeepMsgs());
+        vo.setTemperature(agent.getTemperature());
+        vo.setMaxTokens(agent.getMaxTokens());
+        vo.setTopP(agent.getTopP());
+        vo.setModelRetryAttempts(agent.getModelRetryAttempts());
+        vo.setModelRetryBackoffMs(agent.getModelRetryBackoffMs());
         fillKnowledgeBases(vo, agent.getId());
         return vo;
     }

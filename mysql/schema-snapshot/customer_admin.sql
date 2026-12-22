@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/migration 的全部迁移后逐表导出，
 --           自增当前值已抹除。
--- 对应版本：Flyway V115
+-- 对应版本：Flyway V116
 -- 真源：customer-admin-server/src/main/resources/db/migration/
 --       改结构一律新增迁移，改本文件不会生效。
 -- 内容：全部表结构 + 迁移写入的系统种子数据（菜单权限树、角色、默认租户、admin 账号等）。
@@ -54,6 +54,11 @@ CREATE TABLE `ai_agent` (
   `compress_trigger_msgs` int DEFAULT NULL COMMENT '上下文压缩触发消息数（null=使用系统默认压缩策略，仅当智能体具备长任务能力时生效）',
   `compress_keep_msgs` int DEFAULT NULL COMMENT '压缩后保留最近消息数（null=默认10）',
   `tenant_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'default' COMMENT '租户ID（多租户行级隔离）',
+  `temperature` decimal(3,2) DEFAULT NULL COMMENT '采样温度 0~2（null=沿用部署配置）',
+  `max_tokens` int DEFAULT NULL COMMENT '单次答复最大 token 数（null=沿用部署配置）',
+  `top_p` decimal(3,2) DEFAULT NULL COMMENT '核采样 topP 0.01~1（null=沿用部署配置）',
+  `model_retry_attempts` int DEFAULT NULL COMMENT '模型调用失败后的重试次数（null=沿用部署配置，0=关闭）',
+  `model_retry_backoff_ms` int DEFAULT NULL COMMENT '首次重试前的等待毫秒（null=默认500）',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_ai_agent_code` (`agent_code`),
   KEY `idx_ai_agent_model` (`model_id`),

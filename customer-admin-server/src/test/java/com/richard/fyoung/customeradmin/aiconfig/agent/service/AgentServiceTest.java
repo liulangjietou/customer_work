@@ -604,7 +604,8 @@ class AgentServiceTest {
     private AgentSaveRequest requestWithRoutePolicy(Long policyId) {
         return new AgentSaveRequest("客服助手", "customer-helper", 1L, null, null, null, null,
             null, List.of("chat"), null, 1,
-            null, null, null, null, null, null, null, policyId);
+            null, null, null, null, null, null, null, policyId,
+            null, null, null, null, null);
     }
 
     @Test
@@ -696,5 +697,48 @@ class AgentServiceTest {
         service.delete(1L);
 
         verify(agentKnowledgeBaseMapper).delete(any());
+    }
+
+    // ---- 模型调用参数 ----
+
+    private AgentSaveRequest requestWithModelParams(Double temperature, Integer maxTokens, Double topP,
+                                                    Integer retryAttempts, Integer retryBackoffMs) {
+        return new AgentSaveRequest("客服助手", "customer-helper", 1L, null, null, null, null,
+            null, List.of("chat"), null, 1, null, null, null, null, null, null, null, null,
+            temperature, maxTokens, topP, retryAttempts, retryBackoffMs);
+    }
+
+    @Test
+    void create_shouldRejectModelParamsOutOfRange() {
+        for (AgentSaveRequest invalid : List.of(
+            requestWithModelParams(-0.1, null, null, null, null),
+            requestWithModelParams(2.1, null, null, null, null),
+            requestWithModelParams(Double.NaN, null, null, null, null),
+            requestWithModelParams(null, 0, null, null, null),
+            requestWithModelParams(null, null, 0.0, null, null),
+            requestWithModelParams(null, null, 1.1, null, null),
+            requestWithModelParams(null, null, null, 6, null),
+            requestWithModelParams(null, null, null, 2, 99),
+            requestWithModelParams(null, null, null, null, 500),
+            requestWithModelParams(null, null, null, 0, 500))) {
+            assertThrows(BizException.class, () -> service.create(invalid), invalid.toString());
+        }
+    }
+
+    @Test
+    void modelParams_shouldPersistAndReadBack() {
+        service.create(requestWithModelParams(0.0, 2048, 0.7, 3, 800));
+        ArgumentCaptor<AiAgent> captor = ArgumentCaptor.forClass(AiAgent.class);
+        verify(agentMapper).insert(captor.capture());
+        AiAgent saved = captor.getValue();
+        saved.setId(1L);
+        when(agentMapper.selectById(1L)).thenReturn(saved);
+
+        AgentVO vo = service.get(1L);
+        assertEquals(0.0, vo.getTemperature());
+        assertEquals(2048, vo.getMaxTokens());
+        assertEquals(0.7, vo.getTopP());
+        assertEquals(3, vo.getModelRetryAttempts());
+        assertEquals(800, vo.getModelRetryBackoffMs());
     }
 }

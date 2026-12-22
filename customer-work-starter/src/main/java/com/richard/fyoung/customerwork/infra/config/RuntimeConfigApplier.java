@@ -61,6 +61,8 @@ public class RuntimeConfigApplier {
     private final ModelHttpEgress modelEgress;
     /** 进程启动时的 yml/Java 基线；完整快照显式 null 用它清除旧热覆盖。 */
     private final int baselineMaxIters;
+    /** 进程启动时的模型调用参数基线；快照未显式指定的采样参数与重试一律回到这里，而不是停在上次热值。 */
+    private final ModelProperties baselineModel = new ModelProperties();
     /** 与全部 Agent 治理中间件共享的生命周期总闸门。 */
     private final RuntimeAgentAccessState runtimeAccessState;
 
@@ -112,6 +114,7 @@ public class RuntimeConfigApplier {
         this.modelEgress = ModelHttpEgress.governedBy(endpointPolicy);
         this.runtimeAccessState = runtimeAccessState;
         this.baselineMaxIters = properties.getAgent().getMaxIters();
+        copyModelCfg(properties.getModel(), baselineModel);
     }
 
     /**
@@ -383,18 +386,11 @@ public class RuntimeConfigApplier {
         if (StringUtils.hasText(primaryApiKey)) {
             staged.setApiKey(primaryApiKey);
         }
-        if (m.getTemperature() != null) {
-            staged.setTemperature(m.getTemperature());
-        }
-        if (m.getMaxTokens() != null) {
-            staged.setMaxTokens(m.getMaxTokens());
-        }
-        if (m.getTopP() != null) {
-            staged.setTopP(m.getTopP());
-        }
-        if (m.getStream() != null) {
-            staged.setStream(m.getStream());
-        }
+        staged.setTemperature(m.getTemperature() == null ? baselineModel.getTemperature() : m.getTemperature());
+        staged.setMaxTokens(m.getMaxTokens() == null ? baselineModel.getMaxTokens() : m.getMaxTokens());
+        staged.setTopP(m.getTopP() == null ? baselineModel.getTopP() : m.getTopP());
+        staged.setStream(m.getStream() == null ? baselineModel.isStream() : m.getStream());
+        staged.recordPublishedSampling(new ModelSampling(m.getTemperature(), m.getMaxTokens(), m.getTopP()));
 
         // 兜底模型
         CustomerWorkRuntimeConfig.Fallback fb = dto.getFallback();
@@ -409,16 +405,12 @@ public class RuntimeConfigApplier {
             target.setEnabled(false);
         }
 
-        // 重试
+        // 重试：section 缺失回到部署基线，显式 enabled=false 才是关闭
         CustomerWorkRuntimeConfig.Retry rt = dto.getRetry();
         ModelProperties.Retry retry = staged.getRetry();
-        if (rt != null && rt.isEnabled()) {
-            retry.setEnabled(true);
-            retry.setMaxAttempts(rt.getMaxAttempts());
-            retry.setBackoffMs(rt.getBackoffMs());
-        } else {
-            retry.setEnabled(false);
-        }
+        retry.setEnabled(rt == null ? baselineModel.getRetry().isEnabled() : rt.isEnabled());
+        retry.setMaxAttempts(rt == null ? baselineModel.getRetry().getMaxAttempts() : rt.getMaxAttempts());
+        retry.setBackoffMs(rt == null ? baselineModel.getRetry().getBackoffMs() : rt.getBackoffMs());
         return staged;
     }
 
@@ -432,6 +424,7 @@ public class RuntimeConfigApplier {
         to.setMaxTokens(from.getMaxTokens());
         to.setStream(from.isStream());
         to.setTopP(from.getTopP());
+        to.recordPublishedSampling(from.publishedSampling());
         to.setReasoningEffort(from.getReasoningEffort());
         to.setEnableSearch(from.getEnableSearch());
         to.setEnableThinking(from.getEnableThinking());

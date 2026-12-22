@@ -760,4 +760,34 @@ class CustomerWorkConfigPublisherTest {
         experiment.setTreatment(treatment);
         return experiment;
     }
+
+    @Test
+    void assemble_shouldPublishSamplingAndRetryOnlyWhenConfigured() {
+        CustomerWorkConfigPublisher publisher = publisher(true);
+        AiModelConfig primary = model(100L, "openai", "gpt-4o", "CIPHER_PRIMARY");
+
+        CustomerWorkRuntimeConfig untouched = publisher.assemble(agent(), primary);
+        assertNull(untouched.getModel().getTemperature());
+        assertNull(untouched.getModel().getMaxTokens());
+        assertNull(untouched.getModel().getTopP());
+        assertNull(untouched.getRetry(), "未填写重试时不下发，由客服端沿用部署配置");
+
+        AiAgent tuned = agent();
+        tuned.setTemperature(0.0);
+        tuned.setMaxTokens(2048);
+        tuned.setTopP(0.7);
+        tuned.setModelRetryAttempts(3);
+        CustomerWorkRuntimeConfig cfg = publisher.assemble(tuned, primary);
+        assertEquals(0.0, cfg.getModel().getTemperature());
+        assertEquals(2048, cfg.getModel().getMaxTokens());
+        assertEquals(0.7, cfg.getModel().getTopP());
+        assertTrue(cfg.getRetry().isEnabled());
+        assertEquals(3, cfg.getRetry().getMaxAttempts());
+        assertEquals(500, cfg.getRetry().getBackoffMs());
+
+        tuned.setModelRetryAttempts(0);
+        CustomerWorkRuntimeConfig off = publisher.assemble(tuned, primary);
+        assertNotNull(off.getRetry());
+        assertEquals(false, off.getRetry().isEnabled(), "填 0 是显式关闭，与未填写不同");
+    }
 }

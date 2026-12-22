@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.richard.fyoung.customerwork.infra.config.ModelCallTuning;
+import com.richard.fyoung.customerwork.infra.config.ModelSampling;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -61,6 +63,21 @@ public class AiAgent {
     /** 压缩后保留最近消息数（null=默认10）。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer compressKeepMsgs;
+    /** 采样温度（null=沿用部署配置）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Double temperature;
+    /** 单次答复最大 token 数（null=沿用部署配置）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer maxTokens;
+    /** 核采样 topP（null=沿用部署配置）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Double topP;
+    /** 模型调用失败后的重试次数（null=沿用部署配置，0=关闭）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer modelRetryAttempts;
+    /** 首次重试前的等待毫秒（null=默认500，仅在重试次数大于0时有意义）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer modelRetryBackoffMs;
 
     @TableField(fill = FieldFill.INSERT)
     private Long createBy;
@@ -72,4 +89,10 @@ public class AiAgent {
     private LocalDateTime updateTime;
     @TableLogic
     private Integer deleted;
+
+    /** 本智能体对模型调用的调整，工作台运行与调用谱系共用同一份换算。 */
+    public ModelCallTuning modelCallTuning() {
+        return new ModelCallTuning(new ModelSampling(temperature, maxTokens, topP),
+            modelRetryAttempts, modelRetryBackoffMs);
+    }
 }
