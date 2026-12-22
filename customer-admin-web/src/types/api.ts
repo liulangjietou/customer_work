@@ -1036,6 +1036,21 @@ export interface KnowledgeBaseVersionVO {
   createTime: string
 }
 
+/** 某个版本在客服端库的发布状态；从未发布的版本没有记录。 */
+export interface KnowledgeProjectionVO {
+  versionId: number
+  status: 'READY' | 'BLOCKED'
+  serving: boolean
+  chunkCount: number | null
+  syncedAtMs: number | null
+}
+
+export interface KnowledgeProjectionResult {
+  chunkCount: number
+  publicChunkCount: number
+  skippedChunkCount: number
+}
+
 export interface KnowledgeVersionDocumentVO {
   knowledgeBaseId: number
   versionId: number

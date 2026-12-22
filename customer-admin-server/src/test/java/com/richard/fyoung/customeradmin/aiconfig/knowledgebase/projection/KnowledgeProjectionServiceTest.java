@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.projection;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionResult;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBase;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBaseVersion;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBaseVersionDocument;
@@ -20,6 +21,7 @@ import com.richard.fyoung.customerwork.data.knowledge.entity.KnowledgeVersionDO;
 import com.richard.fyoung.customerwork.data.knowledge.mapper.KnowledgeChunkMapper;
 import com.richard.fyoung.customerwork.data.knowledge.mapper.KnowledgeVersionMapper;
 import com.richard.fyoung.customerwork.data.knowledge.vector.VectorCodec;
+import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import java.math.BigDecimal;
 import java.util.List;
@@ -191,9 +193,9 @@ class KnowledgeProjectionServiceTest {
             sourceChunk(2L, null),
             sourceChunk(3L, "not-a-vector")));
 
-        int written = service.project(7L, 70L);
+        KnowledgeProjectionResult result = service.project(7L, 70L);
 
-        assertEquals(1, written, "只有可用向量的那条被写入");
+        assertEquals(new KnowledgeProjectionResult(1, 1, 2), result, "只有可用向量的那条被写入，跳过的条数要告诉运营");
         verify(cwChunkMapper, times(1)).upsertProjection(any(KnowledgeChunkDO.class));
     }
 
@@ -241,7 +243,7 @@ class KnowledgeProjectionServiceTest {
         other.setKnowledgeBaseId(999L);
         when(versionMapper.selectById(71L)).thenReturn(other);
 
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        org.junit.jupiter.api.Assertions.assertThrows(BizException.class,
             () -> service.project(7L, 71L));
         verify(gatewayProvider, times(0)).get();
     }

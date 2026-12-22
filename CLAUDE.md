@@ -66,6 +66,17 @@
   两条单测证明不了，靠 `managedToolkit_twoToolsInOneTurn_shouldRecordPerToolSegments`；关掉拆批的变异会让 2 条测试变红。
   `frameworkContract_sixArgCallToolsIsOverridable` 在框架改签名时报警，免得报表静默退回批次级。
 
+- 2026-12-22 知识库发布入口（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对；同日另有批次在其它分支
+  占用这两个号，合并时重新核对）：全模块 BUILD SUCCESS，starter 2390/6 skip、app-server 305、customer-channel 82、
+  admin 2291/1 skip、gateway 1，**合计 5069**（排除 `RedisSessionPersistenceTest`）。四条经验：
+  ① **接口有了不等于功能有了**：发布到客服端的接口早就存在，后台页面却没有入口，运营维护的知识一条都到不了客服；
+  ② **同一知识库会有多个 READY 版本**，被替换的版本要留给历史引用打开原文，但检索只能取最后发布的一版
+  （`KnowledgeServingVersions`），否则新旧两份矛盾的政策会一起送给模型；
+  ③ **共用的基础 Bean 不要绑在某一个使用方的开关上**：`EmbeddingClient` 原来只在语义缓存开启时装配，
+  `rag.provider=managed` 单独开启会起不来，现由 `EmbeddingClientConfig` 按两个使用方判定；
+  ④ **Playwright 的筛选词按完整路径匹配**：工作树目录名带 `knowledge` 时，`playwright test knowledge` 会跑全部用例，
+  要写准确的文件路径。
+
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，
   **合计 5028**（排除 `RedisSessionPersistenceTest`，rebase 到含 #251/#252 的 main 之后实测）。本批次自身加 starter **+5**

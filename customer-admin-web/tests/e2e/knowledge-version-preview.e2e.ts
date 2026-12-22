@@ -75,6 +75,9 @@ async function fixture(page: Page, previewAllowed = true) {
   await page.route('**/api/aiconfig/knowledge-base/7/sources', (route) =>
     route.fulfill({ json: { code: 0, data: [] } }),
   )
+  await page.route('**/api/aiconfig/knowledge-base/7/projections', (route) =>
+    route.fulfill({ json: { code: 0, data: [] } }),
+  )
   await page.route('**/api/aiconfig/knowledge-base/7/versions', (route) =>
     route.fulfill({ json: { code: 0, data: [version(70), version(71)] } }),
   )

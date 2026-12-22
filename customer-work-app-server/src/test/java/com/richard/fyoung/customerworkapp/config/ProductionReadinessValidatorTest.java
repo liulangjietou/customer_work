@@ -94,6 +94,18 @@ class ProductionReadinessValidatorTest {
         assertTrue(permission.getAskTools().isEmpty());
     }
 
+    /** simple 的向量库没有灌库入口，上生产等于每次检索都查不到且不报错。 */
+    @Test
+    void simpleKnowledge_shouldFail() {
+        CustomerWorkProperties properties = validProperties();
+        properties.getRag().setProvider(KnowledgeProviders.SIMPLE);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(properties, validAttachmentProperties()).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.rag.provider"));
+    }
+
     /** RAG 整体关闭时不校验知识库取值——没有知识库就谈不上演示语料泄漏到生产。 */
     @Test
     void disabledRag_shouldSkipKnowledgeProviderCheck() {
@@ -255,7 +267,7 @@ class ProductionReadinessValidatorTest {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         // 生产禁用内置演示知识库（provider=memory 的语料是硬编码的 4 条政策文本），
         // 基准配置必须给一个合法取值，否则本类其余用例会因这条新门禁连带全红。
-        properties.getRag().setProvider(KnowledgeProviders.SIMPLE);
+        properties.getRag().setProvider(KnowledgeProviders.MANAGED);
         properties.getModel().setApiKey("model-secret");
         properties.getSession().getMysql().setPassword("database-secret");
         properties.getSession().getMysql().setMigrationEnabled(true);

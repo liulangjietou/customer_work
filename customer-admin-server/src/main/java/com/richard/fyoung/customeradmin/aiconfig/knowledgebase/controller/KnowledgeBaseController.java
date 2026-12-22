@@ -7,6 +7,8 @@ import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBase
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBaseTestResult;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBaseVO;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBaseVersionVO;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionResult;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionVO;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.service.KnowledgeBaseService;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.service.KnowledgeBaseVersionService;
 import com.richard.fyoung.customeradmin.common.log.OperationLog;
@@ -63,8 +65,15 @@ public class KnowledgeBaseController {
     @SaCheckPermission("knowledge-base:edit")
     @OperationLog(operation = "知识库投影到客服端", target = "ai_knowledge_base")
     @PostMapping("/{id}/versions/{versionId}/project")
-    public Result<Integer> project(@PathVariable Long id, @PathVariable Long versionId) {
+    public Result<KnowledgeProjectionResult> project(@PathVariable Long id, @PathVariable Long versionId) {
         return Result.success(projectionService.project(id, versionId));
+    }
+
+    /** 各版本的发布状态，与版本列表分开读取：客服端库不可达时版本记录仍应能看。 */
+    @SaCheckPermission("knowledge-base:view")
+    @GetMapping("/{id}/projections")
+    public Result<List<KnowledgeProjectionVO>> projections(@PathVariable Long id) {
+        return Result.success(projectionService.projections(id));
     }
 
     @SaCheckPermission("knowledge-base:view")

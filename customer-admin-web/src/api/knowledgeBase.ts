@@ -4,6 +4,8 @@ import type {
   KnowledgeBaseSaveRequest,
   KnowledgeBaseTestResult,
   KnowledgeBaseVersionVO,
+  KnowledgeProjectionResult,
+  KnowledgeProjectionVO,
   KnowledgeVersionDocumentVO,
   KnowledgeDocumentPreviewVO,
   KnowledgeDocumentRevisionVO,
@@ -54,6 +56,20 @@ export function fetchKnowledgeBaseOptions() {
 
 export function fetchKnowledgeBaseVersions(id: number) {
   return request<KnowledgeBaseVersionVO[]>({ url: `/aiconfig/knowledge-base/${id}/versions`, method: 'get' })
+}
+
+/** 发布状态存于客服端库，读取失败由版本列表就地说明，不影响版本记录。 */
+export function fetchKnowledgeProjections(id: number) {
+  return request<KnowledgeProjectionVO[]>({
+    url: `/aiconfig/knowledge-base/${id}/projections`, method: 'get', suppressErrorMessage: true,
+  })
+}
+
+export function publishKnowledgeVersion(knowledgeBaseId: number, versionId: number) {
+  return request<KnowledgeProjectionResult>({
+    url: `/aiconfig/knowledge-base/${knowledgeBaseId}/versions/${versionId}/project`,
+    method: 'post', timeout: KNOWLEDGE_BASE_TIMEOUT_MS,
+  })
 }
 
 /** 元数据与原文分开读取；错误由原文抽屉就地呈现。 */

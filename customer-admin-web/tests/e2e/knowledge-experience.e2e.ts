@@ -33,6 +33,9 @@ test('知识源抽屉首次失败可原地重试', async ({ page }) => {
       json: attempts === 1 ? { code: 50000, message: '文档源暂不可用' } : { code: 0, data: [] },
     })
   })
+  await page.route('**/api/aiconfig/knowledge-base/1/projections', (route) =>
+    route.fulfill({ json: { code: 0, data: [] } }),
+  )
   await page.route('**/api/aiconfig/knowledge-base/1/versions', (route) =>
     route.fulfill({ json: { code: 0, data: [] } }),
   )
@@ -57,6 +60,9 @@ test('切换知识库后，前一个抽屉的迟到响应不会覆盖当前版�
     }),
   )
   await page.route('**/api/aiconfig/knowledge-base/*/sources', (route) =>
+    route.fulfill({ json: { code: 0, data: [] } }),
+  )
+  await page.route('**/api/aiconfig/knowledge-base/*/projections', (route) =>
     route.fulfill({ json: { code: 0, data: [] } }),
   )
   await page.route('**/api/aiconfig/knowledge-base/*/versions', async (route) => {
