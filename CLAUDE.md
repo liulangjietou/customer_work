@@ -38,6 +38,15 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-22 企业微信与渠道图片（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
+  starter 2449/6 skip、app-server 319、customer-channel 97、admin 2322/1 skip、gateway 1，**合计 5188**
+  （排除 `RedisSessionPersistenceTest`）。三条约定：
+  ① **企业微信的 AppKey 存成 `CorpID:AgentId`**（`ChannelTypes.WECOM_APP_KEY_PATTERN`），两端共用同一规则，不加列；
+  回调恒为加密模式，收到明文一律 403。验签、解密、防重放与公众号共用 `WeChatCallbackController`；
+  ② **图片先校验会话归属再识别**：识别要花钱，顺序反了等于任何持令牌者都能白用。识别文字直接用
+  `ContentSpotlighter.wrap` 隔离，不走 `AttachmentTextSpotlighter` 的正则（正文含 `---` 会提前截断）；
+  ③ **默认识别引擎只认图中文字**，换成视觉大模型后默认提示词仍只要求提取文字，别当成已能看懂实物照片。
+
 - 2026-12-22 记忆与意图把握程度（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
   starter 2449/6 skip、app-server 319、customer-channel 82、admin 2315/1 skip、gateway 1，**合计 5166**
   （排除 `RedisSessionPersistenceTest`，在合入同日前七批的 `integration/gap-fixes` 上实测）。三条经验：
