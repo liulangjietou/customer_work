@@ -39,7 +39,7 @@
 ## 构建与测试（关键坑，全部实测踩过）
 
 - 2026-12-22 记忆与意图把握程度（无迁移，客服端仍从 **V32**、Admin 从 **V116** 核对）：全模块 BUILD SUCCESS，
-  starter @S@/6 skip、app-server @P@、customer-channel 82、admin @A@/1 skip、gateway 1，**合计 @T@**
+  starter 2449/6 skip、app-server 319、customer-channel 82、admin 2315/1 skip、gateway 1，**合计 5166**
   （排除 `RedisSessionPersistenceTest`，在合入同日前七批的 `integration/gap-fixes` 上实测）。三条经验：
   ① **框架目录名取 `RuntimeContext.userId`，多租户下它是租户不是用户**：分层记忆因此曾全体用户共用一份。
   现在每个记忆主体一个独立工作区，存储键用 `MemorySubjectKey#scopeId()`；同步、授权、擦除都收在
