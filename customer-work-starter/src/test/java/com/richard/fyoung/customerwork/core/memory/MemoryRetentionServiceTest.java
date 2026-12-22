@@ -2,6 +2,7 @@ package com.richard.fyoung.customerwork.core.memory;
 
 import com.baomidou.mybatisplus.core.plugins.InterceptorIgnoreHelper;
 import com.richard.fyoung.customerwork.core.memory.mapper.FactLogMapper;
+import com.richard.fyoung.customerwork.core.memory.mapper.HarnessMemoryMapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.LongTermMemoryMapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.MemoryConsentMapper;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
@@ -33,6 +34,7 @@ class MemoryRetentionServiceTest {
         LongTermMemoryMapper longTermMapper = mock(LongTermMemoryMapper.class);
         FactLogMapper factLogMapper = mock(FactLogMapper.class);
         MemoryConsentMapper consentMapper = mock(MemoryConsentMapper.class);
+        HarnessMemoryMapper harnessMapper = mock(HarnessMemoryMapper.class);
         long now = 2_000_000_000_000L;
         long memoryCutoff = now - Duration.ofDays(30).toMillis();
         long consentCutoff = now - Duration.ofDays(365).toMillis();
@@ -43,7 +45,9 @@ class MemoryRetentionServiceTest {
         });
         when(factLogMapper.deleteExpiredBefore(memoryCutoff, 250)).thenReturn(4);
         when(consentMapper.deleteWithdrawnBefore(consentCutoff, 250)).thenReturn(2);
-        MemoryRetentionService service = service(properties, longTermMapper, factLogMapper, consentMapper);
+        when(harnessMapper.deleteExpiredBefore(memoryCutoff, 250)).thenReturn(5);
+        MemoryRetentionService service = new MemoryRetentionService(properties, provider(longTermMapper),
+            provider(factLogMapper), provider(consentMapper), provider(harnessMapper));
         service.afterPropertiesSet();
 
         MemoryRetentionService.CleanupResult result = service.cleanup(now);
@@ -51,7 +55,8 @@ class MemoryRetentionServiceTest {
         assertEquals(3, result.longTermDeleted());
         assertEquals(4, result.factLogDeleted());
         assertEquals(2, result.consentDeleted());
-        assertEquals(9, result.totalDeleted());
+        assertEquals(5, result.layeredDeleted());
+        assertEquals(14, result.totalDeleted());
         assertFalse(InterceptorIgnoreHelper.willIgnoreTenantLine("memory-retention"),
             "治理作用域结束后必须恢复租户过滤");
     }
@@ -87,7 +92,7 @@ class MemoryRetentionServiceTest {
                                            FactLogMapper factLogMapper,
                                            MemoryConsentMapper consentMapper) {
         return new MemoryRetentionService(properties, provider(longTermMapper),
-            provider(factLogMapper), provider(consentMapper));
+            provider(factLogMapper), provider(consentMapper), provider(null));
     }
 
     @SuppressWarnings("unchecked")

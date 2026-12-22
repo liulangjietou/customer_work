@@ -1,6 +1,7 @@
 package com.richard.fyoung.customerwork.core.memory;
 
 import com.richard.fyoung.customerwork.core.memory.mapper.FactLogMapper;
+import com.richard.fyoung.customerwork.core.memory.mapper.HarnessMemoryMapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.LongTermMemoryMapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.MemoryConsentMapper;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
@@ -25,15 +26,18 @@ public class MemoryRetentionService implements InitializingBean {
     private final LongTermMemoryMapper longTermMemoryMapper;
     private final FactLogMapper factLogMapper;
     private final MemoryConsentMapper consentMapper;
+    private final HarnessMemoryMapper harnessMemoryMapper;
 
     public MemoryRetentionService(CustomerWorkProperties properties,
                                   ObjectProvider<LongTermMemoryMapper> longTermMemoryMapperProvider,
                                   ObjectProvider<FactLogMapper> factLogMapperProvider,
-                                  ObjectProvider<MemoryConsentMapper> consentMapperProvider) {
+                                  ObjectProvider<MemoryConsentMapper> consentMapperProvider,
+                                  ObjectProvider<HarnessMemoryMapper> harnessMemoryMapperProvider) {
         this.properties = properties.getMemory();
         this.longTermMemoryMapper = longTermMemoryMapperProvider.getIfAvailable();
         this.factLogMapper = factLogMapperProvider.getIfAvailable();
         this.consentMapper = consentMapperProvider.getIfAvailable();
+        this.harnessMemoryMapper = harnessMemoryMapperProvider.getIfAvailable();
     }
 
     @Override
@@ -57,8 +61,9 @@ public class MemoryRetentionService implements InitializingBean {
         try {
             CleanupResult result = cleanup(System.currentTimeMillis());
             if (result.totalDeleted() > 0) {
-                log.info("memory retention cleanup completed, l2={}, l3={}, consent={}",
-                    result.longTermDeleted(), result.factLogDeleted(), result.consentDeleted());
+                log.info("memory retention cleanup completed, l2={}, l3={}, consent={}, layered={}",
+                    result.longTermDeleted(), result.factLogDeleted(), result.consentDeleted(),
+                    result.layeredDeleted());
             }
         } catch (RuntimeException e) {
             log.error("memory retention cleanup failed, code={}", "MEMORY-RETENTION-CLEANUP-FAIL", e);
@@ -75,12 +80,13 @@ public class MemoryRetentionService implements InitializingBean {
         return CrossTenantOperations.execute(() -> new CleanupResult(
             longTermMemoryMapper == null ? 0 : longTermMemoryMapper.deleteExpiredBefore(memoryCutoff, batchSize),
             factLogMapper == null ? 0 : factLogMapper.deleteExpiredBefore(memoryCutoff, batchSize),
-            consentMapper == null ? 0 : consentMapper.deleteWithdrawnBefore(consentCutoff, batchSize)));
+            consentMapper == null ? 0 : consentMapper.deleteWithdrawnBefore(consentCutoff, batchSize),
+            harnessMemoryMapper == null ? 0 : harnessMemoryMapper.deleteExpiredBefore(memoryCutoff, batchSize)));
     }
 
-    record CleanupResult(int longTermDeleted, int factLogDeleted, int consentDeleted) {
+    record CleanupResult(int longTermDeleted, int factLogDeleted, int consentDeleted, int layeredDeleted) {
         int totalDeleted() {
-            return longTermDeleted + factLogDeleted + consentDeleted;
+            return longTermDeleted + factLogDeleted + consentDeleted + layeredDeleted;
         }
     }
 }

@@ -33,8 +33,9 @@ public class HarnessProperties {
     /**
      * 分层记忆的权威存储后端：jdbc（默认，落 cw_harness_memory 表）| memory（进程内）。
      *
-     * <p>框架只认 {@code {workspace}/MEMORY.md} 文件，故落盘不可避免；本项决定"权威副本"存哪儿——
-     * 默认 MySQL，workspace 里那份退化为可随时重建的工作副本（见 {@code HarnessMemorySyncService}）。</p>
+     * <p>框架只读写 workspace 里的文件，故落盘不可避免；本项决定"权威副本"存哪儿——
+     * 默认 MySQL，workspace 里那份退化为可随时重建的工作副本（见 {@code HarnessMemorySyncService}）。
+     * 记忆按用户隔离：每个用户在工作区下有独立子目录，受长期记忆的授权、清除与保留期约束。</p>
      */
     private String memoryStoreMode = "jdbc";
     /** 环境级记忆（environmentMemory）：跨会话共享的环境记忆标识/文件，留空则不启用。 */

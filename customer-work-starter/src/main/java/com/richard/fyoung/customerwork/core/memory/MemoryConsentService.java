@@ -1,8 +1,10 @@
 package com.richard.fyoung.customerwork.core.memory;
 
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /** 长期记忆同意、查看和清除的唯一领域入口。 */
@@ -15,6 +17,8 @@ public class MemoryConsentService {
     private final MemoryConsentStore consentStore;
     private final LongTermMemoryStore memoryStore;
     private final FactLog factLog;
+    /** 分层记忆同步；未装配时本进程没有分层记忆可清除。 */
+    private HarnessMemorySyncService harnessMemorySyncService;
 
     public MemoryConsentService(CustomerWorkProperties properties,
                                 MemoryConsentStore consentStore,
@@ -24,6 +28,11 @@ public class MemoryConsentService {
         this.consentStore = consentStore;
         this.memoryStore = memoryStore;
         this.factLog = factLog;
+    }
+
+    @Autowired(required = false)
+    public void setHarnessMemorySyncService(HarnessMemorySyncService harnessMemorySyncService) {
+        this.harnessMemorySyncService = harnessMemorySyncService;
     }
 
     public boolean isGranted(MemorySubjectKey subject) {
@@ -70,20 +79,29 @@ public class MemoryConsentService {
         return factLog.readForSubjectAccess(subject.scopeId(), normalizeLimit(limit));
     }
 
+    /** 分层记忆全文；未启用分层记忆时为空串。 */
+    public String viewLayered(MemorySubjectKey subject) {
+        return harnessMemorySyncService == null ? "" : harnessMemorySyncService.view(subject);
+    }
+
+    /** 逐个存储擦除：一个失败不阻止其它继续，最后统一抛出。 */
     public void clear(MemorySubjectKey subject) {
-        RuntimeException failure = null;
-        try {
-            memoryStore.erase(subject.scopeId());
-        } catch (RuntimeException e) {
-            failure = e;
+        List<Runnable> erasures = new ArrayList<>(List.of(
+            () -> memoryStore.erase(subject.scopeId()),
+            () -> factLog.erase(subject.scopeId())));
+        if (harnessMemorySyncService != null) {
+            erasures.add(() -> harnessMemorySyncService.erase(subject));
         }
-        try {
-            factLog.erase(subject.scopeId());
-        } catch (RuntimeException e) {
-            if (failure == null) {
-                failure = e;
-            } else {
-                failure.addSuppressed(e);
+        RuntimeException failure = null;
+        for (Runnable erasure : erasures) {
+            try {
+                erasure.run();
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
             }
         }
         if (failure != null) {

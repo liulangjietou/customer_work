@@ -2,6 +2,7 @@ package com.richard.fyoung.customerwork.core.service;
 
 import com.richard.fyoung.customerwork.core.agent.CustomerServiceAgentFactory;
 import com.richard.fyoung.customerwork.core.agent.HarnessAgentFactory;
+import com.richard.fyoung.customerwork.core.memory.MemorySubjectKey;
 import com.richard.fyoung.customerwork.core.memory.MemorySubjectResolver;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import io.agentscope.core.ReActAgent;
@@ -10,6 +11,7 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.harness.agent.HarnessAgent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
@@ -17,8 +19,11 @@ import reactor.test.StepVerifier;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,9 +62,10 @@ class CustomerServiceHarnessRoutingTest {
         ReActAgent inner = mock(ReActAgent.class);
         when(agentFactory.createAgent(anyString())).thenReturn(inner);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
-        when(harnessAgentFactory.createHarnessAgent(anyString())).thenReturn(harnessAgent);
+        when(harnessAgentFactory.createHarnessAgent(anyString(), any())).thenReturn(harnessAgent);
         when(harnessAgent.streamEvents(anyList(), any(RuntimeContext.class)))
             .thenReturn(Flux.just(new TextBlockDeltaEvent("r1", "b1", "你好")));
+        when(harnessAgentFactory.matchesMemoryConsent(any(), any())).thenReturn(true);
 
         CustomerServiceService service = buildService(true);
 
@@ -67,8 +73,52 @@ class CustomerServiceHarnessRoutingTest {
             .expectNext("你好")
             .verifyComplete();
 
-        verify(harnessAgentFactory).createHarnessAgent("s1");
+        verify(harnessAgentFactory).createHarnessAgent(eq("s1"), any());
         verify(agentFactory, never()).createAgent(anyString());
+    }
+
+    /** 分层记忆的读写都靠这条链路触发：不接上的话，记忆只留在实例本地磁盘，重建即丢。 */
+    @Test
+    void layeredMemory_shouldSyncBeforeTurnAndAfterRelease_forTheSameSubject() {
+        HarnessAgent harnessAgent = harnessAgent();
+        when(harnessAgentFactory.matchesMemoryConsent(any(), any())).thenReturn(true);
+        CustomerServiceService service = buildService(true);
+
+        StepVerifier.create(service.chatStream("s1", "你好")).expectNext("你好").verifyComplete();
+
+        MemorySubjectKey subject = new MemorySubjectResolver()
+            .resolve("s1", MemorySubjectResolver.CUSTOMER_SERVICE_AGENT);
+        InOrder turn = inOrder(harnessAgentFactory, harnessAgent);
+        turn.verify(harnessAgentFactory).createHarnessAgent("s1", subject);
+        turn.verify(harnessAgentFactory).syncMemory(subject);
+        turn.verify(harnessAgent).streamEvents(anyList(), any(RuntimeContext.class));
+
+        service.discardSession("s1");
+
+        turn.verify(harnessAgent).close();
+        turn.verify(harnessAgentFactory).syncMemory(subject);
+    }
+
+    @Test
+    void cachedAgent_shouldBeRebuilt_whenMemoryConsentChanged() {
+        HarnessAgent harnessAgent = harnessAgent();
+        CustomerServiceService service = buildService(true);
+        when(harnessAgentFactory.matchesMemoryConsent(any(), any())).thenReturn(true, false);
+
+        for (int turn = 0; turn < 3; turn++) {
+            StepVerifier.create(service.chatStream("s1", "你好")).expectNext("你好").verifyComplete();
+        }
+
+        verify(harnessAgentFactory, times(2)).createHarnessAgent(eq("s1"), any());
+        verify(harnessAgent).close();
+    }
+
+    private HarnessAgent harnessAgent() {
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgentFactory.createHarnessAgent(anyString(), any())).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(anyList(), any(RuntimeContext.class)))
+            .thenReturn(Flux.just(new TextBlockDeltaEvent("r1", "b1", "你好")));
+        return harnessAgent;
     }
 
     @Test
@@ -85,7 +135,7 @@ class CustomerServiceHarnessRoutingTest {
             .verifyComplete();
 
         verify(agentFactory).createAgent("s2");
-        verify(harnessAgentFactory, never()).createHarnessAgent(anyString());
+        verify(harnessAgentFactory, never()).createHarnessAgent(anyString(), any());
     }
 
     @SuppressWarnings("unchecked")

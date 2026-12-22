@@ -91,6 +91,8 @@ public class CustomerServiceService {
 
     /** 进程内热 Agent 缓存上限：超过则按 LRU 淘汰最久未用的会话，避免无界缓存导致 OOM。 */
     private static final int MAX_HOT_AGENTS = 1000;
+    /** 轮次结束到同步分层记忆的间隔：留给框架后台提炼要点的时间。 */
+    private static final Duration LAYERED_MEMORY_SYNC_DELAY = Duration.ofSeconds(15);
 
     /** 意图分类失败计数指标名（缓解框架 #1852/#1699 结构化输出静默失效）。 */
     private static final String M_INTENT_CLASSIFY_ERRORS = "customerwork.intent.classify.errors";
@@ -269,7 +271,7 @@ public class CustomerServiceService {
                 protected boolean removeEldestEntry(Map.Entry<AgentSessionKey, Agent> eldest) {
                     boolean remove = size() > MAX_HOT_AGENTS;
                     if (remove) {
-                        AgentResourceCloser.closeQuietly(eldest.getValue(),
+                        closeAgent(eldest.getKey(), eldest.getValue(),
                             "customer-hot-cache-lru:" + eldest.getKey().sessionId());
                     }
                     return remove;
@@ -415,7 +417,7 @@ public class CustomerServiceService {
 
         // 观察窗口在拿到会话锁之后打开：覆盖本轮 Agent 运行的全程，而不会记进排在前面那一轮的转人工
         return withSessionLock(sessionKey, () -> Mono.using(
-            () -> finish.watchHandoffs(watchHandoffs(sessionId)),
+            () -> openTurn(sessionKey, agent, finish),
             watch -> callAgent(agent, spotlightAttachments(userText), ctx)
                 .doOnNext(finish::record)
                 .map(Msg::getTextContent)
@@ -431,7 +433,19 @@ public class CustomerServiceService {
                     incr(M_CHAT_FALLBACK);
                     return Mono.just(FALLBACK_REPLY);
                 }),
-            HandoffWatch::close));
+            watch -> closeTurn(sessionKey, agent, watch)));
+    }
+
+    /** 开轮：已拿到会话锁、跑在弹性线程上。先取回其它副本更新过的分层记忆，再打开转人工观察窗口。 */
+    private HandoffWatch openTurn(AgentSessionKey sessionKey, Agent agent, ReplyFinish finish) {
+        syncLayeredMemory(sessionKey, agent);
+        return finish.watchHandoffs(watchHandoffs(sessionKey.sessionId()));
+    }
+
+    /** 收轮：正常结束、取消与超时都会走到。 */
+    private void closeTurn(AgentSessionKey sessionKey, Agent agent, HandoffWatch watch) {
+        watch.close();
+        scheduleLayeredMemorySync(sessionKey, agent);
     }
 
     /** 打开本轮的转人工观察窗口；没有转人工服务时给一个游离窗口。 */
@@ -589,7 +603,7 @@ public class CustomerServiceService {
 
         // 观察窗口在拿到会话锁之后打开、流终止（含取消与超时）时关闭，理由同 invokeAgent
         Flux<ChatStreamEvent> flux = withSessionLockFlux(sessionKey, Flux.using(
-            () -> finish.watchHandoffs(watchHandoffs(sessionId)),
+            () -> openTurn(sessionKey, agent, finish),
             watch -> {
                 // 兜底标记（每次订阅独立）：正常流式下模型逐块吐 TEXT_BLOCK_DELTA，最终的 AGENT_RESULT
                 // 只是同一段文本的汇总，不再下发；仅当一个增量都没出现时（非流式 provider）才用它补全文
@@ -635,7 +649,7 @@ public class CustomerServiceService {
                         return null;
                     }), guard);
             },
-            HandoffWatch::close));
+            watch -> closeTurn(sessionKey, agent, watch)));
 
         // SSE 空闲超时（框架 #1741 缓解）：相邻元素间隔超过阈值即超时收尾，避免连接泄漏。<=0 禁用。
         long idle = properties.getStream().getIdleTimeoutSeconds();
@@ -786,7 +800,7 @@ public class CustomerServiceService {
     private void discardSession(AgentSessionKey sessionKey) {
         String sessionId = sessionKey.sessionId();
         Agent removed = sessionAgents.remove(sessionKey);
-        AgentResourceCloser.closeQuietly(removed, "customer-session-discard:" + sessionId);
+        closeAgent(sessionKey, removed, "customer-session-discard:" + sessionId);
         sessionActivity.remove(sessionKey);
         try {
             sessionStateManager.delete(sessionKey.stateUserId(), sessionId);
@@ -857,13 +871,13 @@ public class CustomerServiceService {
      * （模型链是共享单例，无需重建 Agent 即生效；提示词/MCP/maxIters 绑定在 Agent 上，需重建）。</p>
      */
     public void flushHotAgents() {
-        List<Agent> agents;
+        Map<AgentSessionKey, Agent> agents;
         synchronized (sessionAgents) {
-            agents = new ArrayList<>(sessionAgents.values());
+            agents = new LinkedHashMap<>(sessionAgents);
             sessionAgents.clear();
         }
         int before = agents.size();
-        agents.forEach(agent -> AgentResourceCloser.closeQuietly(agent, "customer-hot-cache-flush"));
+        agents.forEach((sessionKey, agent) -> closeAgent(sessionKey, agent, "customer-hot-cache-flush"));
         log.info("[hot-config] flushed hot agents, evicted={}, state preserved in store", before);
     }
 
@@ -918,10 +932,45 @@ public class CustomerServiceService {
      * 否则走轻量 {@link ReActAgent}。{@code harnessAgentFactory} 为 null（单测精简构造）时恒走后者。</p>
      */
     private Agent resolveAgent(AgentSessionKey sessionKey) {
+        Agent cached = sessionAgents.get(sessionKey);
+        if (cached instanceof HarnessAgent harnessAgent && harnessAgentFactory != null
+            && !harnessAgentFactory.matchesMemoryConsent(harnessAgent, sessionKey.memorySubject())
+            && sessionAgents.remove(sessionKey, cached)) {
+            closeAgent(sessionKey, cached, "customer-memory-consent-changed:" + sessionKey.sessionId());
+        }
         return sessionAgents.computeIfAbsent(sessionKey, key ->
             properties.getHarness().isEnabled() && harnessAgentFactory != null
-                ? harnessAgentFactory.createHarnessAgent(key.sessionId())
+                ? harnessAgentFactory.createHarnessAgent(key.sessionId(), key.memorySubject())
                 : agentFactory.createAgent(key.sessionId()));
+    }
+
+    /** 释放热实例。HarnessAgent 关闭时会等后台记忆任务写完，所以同步放在关闭之后。 */
+    private void closeAgent(AgentSessionKey sessionKey, Agent agent, String owner) {
+        AgentResourceCloser.closeQuietly(agent, owner);
+        syncLayeredMemory(sessionKey, agent);
+    }
+
+    /** 同步分层记忆（阻塞：读写文件与数据库，只能在弹性线程上调用）；轻量实例没有分层记忆，跳过。 */
+    private void syncLayeredMemory(AgentSessionKey sessionKey, Agent agent) {
+        if (agent instanceof HarnessAgent && harnessAgentFactory != null) {
+            harnessAgentFactory.syncMemory(sessionKey.memorySubject());
+        }
+    }
+
+    /**
+     * 本轮结束后延迟同步分层记忆。
+     *
+     * <p>框架在答复结束后才在后台调模型提炼要点，立刻同步只会拿到上一轮的内容。延迟内没写完也不会丢：
+     * 下一轮开始前与实例释放时还会各同步一次。</p>
+     */
+    private void scheduleLayeredMemorySync(AgentSessionKey sessionKey, Agent agent) {
+        if (!properties.getHarness().isMemoryEnabled()) {
+            return;
+        }
+        Mono.delay(LAYERED_MEMORY_SYNC_DELAY, Schedulers.boundedElastic())
+            .subscribe(tick -> syncLayeredMemory(sessionKey, agent),
+                e -> log.error("[session {}] layered memory sync failed, code={}", sessionKey.sessionId(),
+                    "HARNESS-MEMORY-SCHEDULE-FAIL", e));
     }
 
     /**

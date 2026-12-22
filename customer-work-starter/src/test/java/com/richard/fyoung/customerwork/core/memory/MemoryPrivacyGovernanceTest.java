@@ -6,9 +6,12 @@ import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import reactor.test.StepVerifier;
 
 import java.util.ArrayList;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -79,6 +82,25 @@ class MemoryPrivacyGovernanceTest {
         assertEquals(0, memoryStore.size(subject.scopeId()));
         assertTrue(factLog.read(subject.scopeId()).isEmpty());
         StepVerifier.create(governed.retrieve(userMsg("地址"))).expectNext("").verifyComplete();
+    }
+
+    @Test
+    void withdraw_shouldAlsoEraseLayeredMemory(@TempDir Path workspace) throws Exception {
+        properties.getHarness().setWorkspaceDir(workspace.toString());
+        InMemoryHarnessMemoryStore layeredStore = new InMemoryHarnessMemoryStore();
+        HarnessMemorySyncService layered = new HarnessMemorySyncService(layeredStore, properties);
+        consentService.setHarnessMemorySyncService(layered);
+        consentService.grant(subject, null);
+        Path memoryFile = layered.workspaceOf(subject).resolve("tenant-a").resolve("MEMORY.md");
+        Files.createDirectories(memoryFile.getParent());
+        Files.writeString(memoryFile, "- 住在杭州");
+        layered.sync(subject);
+        assertEquals("- 住在杭州", consentService.viewLayered(subject));
+
+        consentService.withdraw(subject);
+
+        assertEquals("", consentService.viewLayered(subject));
+        assertFalse(Files.exists(memoryFile), "本机工作副本也要删，否则下一次同步会把它写回存储");
     }
 
     @Test

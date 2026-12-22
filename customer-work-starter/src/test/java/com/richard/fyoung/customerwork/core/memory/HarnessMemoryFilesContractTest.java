@@ -19,12 +19,14 @@ import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -47,13 +49,16 @@ class HarnessMemoryFilesContractTest {
     @TempDir
     Path workspace;
 
+    @TempDir
+    Path otherMachine;
+
     @Test
-    void hydratedMemory_isVisibleToFramework_andFrameworkWritesArePersisted_withoutSandbox() throws Exception {
+    void frameworkWrites_arePersisted_andRestoredOnAnotherMachine_withoutSandbox() throws Exception {
         assertRoundTrip("none");
     }
 
     @Test
-    void hydratedMemory_isVisibleToFramework_andFrameworkWritesArePersisted_withLocalSandbox() throws Exception {
+    void frameworkWrites_arePersisted_andRestoredOnAnotherMachine_withLocalSandbox() throws Exception {
         assertRoundTrip("local");
     }
 
@@ -93,42 +98,117 @@ class HarnessMemoryFilesContractTest {
         }
     }
 
-    private void assertRoundTrip(String sandboxMode) throws Exception {
-        CustomerWorkProperties props = new CustomerWorkProperties();
-        props.getHarness().setWorkspaceDir(workspace.toString());
-        props.getHarness().setMemoryEnabled(true);
-        props.getHarness().getSandbox().setMode(sandboxMode);
+    /**
+     * 多租户开启时 userId 就是租户：两个用户的框架调用上下文完全相同，隔离只能靠各自的工作区。
+     */
+    @Test
+    void usersInSameTenant_shouldNotShareMemory() {
+        CustomerWorkProperties props = memoryProps("none");
         InMemoryHarnessMemoryStore store = new InMemoryHarnessMemoryStore();
-        String scopeId = workspace.toAbsolutePath().normalize().toString();
-        store.save(scopeId, "# MEMORY\n- 用户偏好顺丰快递\n");
         HarnessAgentFactory factory = factory(props, store);
-
-        HarnessAgent agent = factory.createHarnessAgent(SESSION_ID);
+        HarnessAgent first = factory.createHarnessAgent(SESSION_ID, user("1001"));
+        HarnessAgent second = factory.createHarnessAgent(SESSION_ID, user("1002"));
         try {
-            WorkspaceManager wm = agent.getWorkspaceManager();
-            RuntimeContext rc = callerContext();
-            assertEquals("# MEMORY\n- 用户偏好顺丰快递\n", wm.readMemoryMd(rc),
-                "水合的记忆必须落在框架为该调用方读取的位置（sandbox=" + sandboxMode + "）");
+            first.getWorkspaceManager().writeMemoryFileUtf8(callerContext(), AgentFileNames.MEMORY_MD, "- 1001 的地址");
+            factory.syncMemory(user("1001"));
+            factory.syncMemory(user("1002"));
 
-            wm.writeMemoryFileUtf8(rc, AgentFileNames.MEMORY_MD, "# MEMORY\n- 用户改用京东快递\n");
-            factory.persistMemory(agent, SESSION_ID);
-            assertEquals("# MEMORY\n- 用户改用京东快递\n", store.load(scopeId).orElse(null),
-                "框架写入的记忆必须能回写到权威存储（sandbox=" + sandboxMode + "）");
-            assertEquals("# MEMORY\n- 用户改用京东快递\n",
-                Files.readString(HarnessMemoryFiles.memoryFile(agent, rc), StandardCharsets.UTF_8));
+            assertEquals("", second.getWorkspaceManager().readMemoryMd(callerContext()));
+            assertTrue(store.load(user("1002").scopeId()).isEmpty());
+        } finally {
+            first.close();
+            second.close();
+        }
+    }
+
+    @Test
+    void sharedWorkspaceFiles_shouldStayVisible_inSubjectWorkspace() throws Exception {
+        Files.writeString(workspace.resolve("AGENTS.md"), "公共人格设定");
+        HarnessAgentFactory factory = factory(memoryProps("none"), new InMemoryHarnessMemoryStore());
+
+        HarnessAgent agent = factory.createHarnessAgent(SESSION_ID, user("1001"));
+        try {
+            assertEquals("公共人格设定", agent.getWorkspaceManager().readAgentsMd(callerContext()));
         } finally {
             agent.close();
         }
     }
 
+    @Test
+    void withoutConsent_agentIsBuiltWithoutMemory_andMismatchIsDetectedAfterGrant() {
+        MemoryConsentService consent = mock(MemoryConsentService.class);
+        HarnessAgentFactory factory = factory(memoryProps("none"), new InMemoryHarnessMemoryStore(), consent);
+
+        HarnessAgent agent = factory.createHarnessAgent(SESSION_ID, user("1001"));
+        try {
+            assertTrue(agent.getDelegate().getMiddlewares().stream()
+                .noneMatch(middleware -> middleware.getClass().getSimpleName().contains("Memory")));
+            assertTrue(factory.matchesMemoryConsent(agent, user("1001")));
+
+            when(consent.isGranted(user("1001"))).thenReturn(true);
+            assertFalse(factory.matchesMemoryConsent(agent, user("1001")), "授权后要重建才会开始记忆");
+        } finally {
+            agent.close();
+        }
+    }
+
+    private void assertRoundTrip(String sandboxMode) {
+        InMemoryHarnessMemoryStore store = new InMemoryHarnessMemoryStore();
+        RuntimeContext rc = callerContext();
+        HarnessAgentFactory factory = factory(memoryProps(sandboxMode), store);
+        HarnessAgent agent = factory.createHarnessAgent(SESSION_ID, user("1001"));
+        try {
+            agent.getWorkspaceManager().writeMemoryFileUtf8(rc, AgentFileNames.MEMORY_MD, "- 偏好京东快递");
+            agent.getWorkspaceManager().appendMemoryFileUtf8(rc, "memory/2026-12-22.md", "- 今天要退耳机");
+            assertTrue(factory.matchesMemoryConsent(agent, user("1001")));
+            factory.syncMemory(user("1001"));
+        } finally {
+            agent.close();
+        }
+
+        // 换一台机器：工作区是空的，只有权威存储还在
+        workspace = otherMachine;
+        HarnessAgentFactory rebuilt = factory(memoryProps(sandboxMode), store);
+        HarnessAgent next = rebuilt.createHarnessAgent(SESSION_ID, user("1001"));
+        try {
+            rebuilt.syncMemory(user("1001"));
+            WorkspaceManager wm = next.getWorkspaceManager();
+            assertEquals("- 偏好京东快递", wm.readMemoryMd(rc).strip(),
+                "取回的记忆必须落在框架为该调用方读取的位置（sandbox=" + sandboxMode + "）");
+            assertEquals("- 今天要退耳机", wm.readMemoryFileUtf8(rc, "memory/2026-12-22.md").strip(),
+                "尚未合并进 MEMORY.md 的按日要点也不能丢（sandbox=" + sandboxMode + "）");
+        } finally {
+            next.close();
+        }
+    }
+
+    private CustomerWorkProperties memoryProps(String sandboxMode) {
+        CustomerWorkProperties props = new CustomerWorkProperties();
+        props.getHarness().setWorkspaceDir(workspace.toString());
+        props.getHarness().setMemoryEnabled(true);
+        props.getHarness().getSandbox().setMode(sandboxMode);
+        return props;
+    }
+
+    private static MemorySubjectKey user(String userId) {
+        return new MemorySubjectKey("tenantA", MemorySubjectType.USER, userId,
+            MemorySubjectResolver.CUSTOMER_SERVICE_AGENT);
+    }
+
     private HarnessAgentFactory factory(CustomerWorkProperties props, HarnessMemoryStore store) {
+        MemoryConsentService consent = mock(MemoryConsentService.class);
+        when(consent.isGranted(any())).thenReturn(true);
+        return factory(props, store, consent);
+    }
+
+    private HarnessAgentFactory factory(CustomerWorkProperties props, HarnessMemoryStore store,
+                                        MemoryConsentService consent) {
         CustomerServiceAgentFactory agentFactory = mock(CustomerServiceAgentFactory.class);
-        when(agentFactory.createAgent(anyString())).thenReturn(innerAgent());
-        when(agentFactory.contextFor(anyString())).thenReturn(callerContext());
+        when(agentFactory.createAgent(anyString())).thenAnswer(inv -> innerAgent());
         return new HarnessAgentFactory(agentFactory, new ContextMemoryFactory(props, mock(Model.class)),
             mock(MultiAgentOrchestrator.class), new InMemoryAgentStateStore(),
             PermissionContextState.builder().mode(PermissionMode.DEFAULT).build(), mock(Model.class), props,
-            new HarnessMemorySyncService(store));
+            new HarnessMemorySyncService(store, props), consent);
     }
 
     private static ReActAgent innerAgent() {

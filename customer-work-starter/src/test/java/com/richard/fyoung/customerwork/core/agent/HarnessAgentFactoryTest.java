@@ -3,6 +3,10 @@ package com.richard.fyoung.customerwork.core.agent;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.core.memory.ContextMemoryFactory;
 import com.richard.fyoung.customerwork.core.memory.HarnessMemorySyncService;
+import com.richard.fyoung.customerwork.core.memory.MemoryConsentService;
+import com.richard.fyoung.customerwork.core.memory.MemorySubjectKey;
+import com.richard.fyoung.customerwork.core.memory.MemorySubjectResolver;
+import com.richard.fyoung.customerwork.core.memory.MemorySubjectType;
 import com.richard.fyoung.customerwork.core.memory.InMemoryHarnessMemoryStore;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.Model;
@@ -32,6 +36,9 @@ import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties
  */
 class HarnessAgentFactoryTest {
 
+    private static final MemorySubjectKey SUBJECT =
+        new MemorySubjectKey("default", MemorySubjectType.USER, "1001", MemorySubjectResolver.CUSTOMER_SERVICE_AGENT);
+
     private HarnessAgentFactory factory(CustomerWorkProperties props) {
         // 轻量内层 ReActAgent（构建期不触发模型调用）
         ReActAgent inner = ReActAgent.builder()
@@ -49,10 +56,12 @@ class HarnessAgentFactoryTest {
             .mode(PermissionMode.DEFAULT).build();
 
         // 记忆同步走进程内存储：单测不连 MySQL，也不该在 target/ 下留记忆残留
-        HarnessMemorySyncService memorySync = new HarnessMemorySyncService(new InMemoryHarnessMemoryStore());
+        HarnessMemorySyncService memorySync = new HarnessMemorySyncService(new InMemoryHarnessMemoryStore(), props);
+        MemoryConsentService consent = mock(MemoryConsentService.class);
+        when(consent.isGranted(SUBJECT)).thenReturn(true);
 
         return new HarnessAgentFactory(agentFactory, contextMemoryFactory, orchestrator,
-            new InMemoryAgentStateStore(), permission, mock(Model.class), props, memorySync);
+            new InMemoryAgentStateStore(), permission, mock(Model.class), props, memorySync, consent);
     }
 
     @Test
@@ -60,7 +69,7 @@ class HarnessAgentFactoryTest {
         CustomerWorkProperties props = new CustomerWorkProperties();
         props.getHarness().setWorkspaceDir("target/test-workspace");
 
-        HarnessAgent agent = factory(props).createHarnessAgent("tenantA:conv-1");
+        HarnessAgent agent = factory(props).createHarnessAgent("tenantA:conv-1", SUBJECT);
 
         assertNotNull(agent, "HarnessAgent 应成功构建");
         assertNotNull(agent.getStateStore(), "应挂载 StateStore");
@@ -87,7 +96,7 @@ class HarnessAgentFactoryTest {
         props.getHarness().setWorkspaceDir("target/test-workspace");
         props.getContext().setCompressionEnabled(false);
 
-        HarnessAgent agent = factory(props).createHarnessAgent("conv-no-compaction");
+        HarnessAgent agent = factory(props).createHarnessAgent("conv-no-compaction", SUBJECT);
 
         assertFalse(agent.getDelegate().getMiddlewares().stream()
             .anyMatch(middleware -> middleware.getClass().getSimpleName().contains("Compaction")));
@@ -102,7 +111,7 @@ class HarnessAgentFactoryTest {
         props.getContext().setMsgThreshold(20);
         props.getContext().setLastKeep(6);
 
-        HarnessAgent agent = factory(props).createHarnessAgent("conv-compaction");
+        HarnessAgent agent = factory(props).createHarnessAgent("conv-compaction", SUBJECT);
 
         assertNotNull(agent, "启用压缩后 HarnessAgent 应成功构建");
     }
@@ -116,7 +125,7 @@ class HarnessAgentFactoryTest {
         h.setToolResultEvictionEnabled(true);  // 超大工具结果落盘
         h.setOrg("acme");                      // org 维度
 
-        HarnessAgent agent = factory(props).createHarnessAgent("tenantB:conv-9");
+        HarnessAgent agent = factory(props).createHarnessAgent("tenantB:conv-9", SUBJECT);
 
         assertNotNull(agent, "启用分层记忆/结果落盘后 HarnessAgent 应成功构建");
     }
@@ -132,7 +141,7 @@ class HarnessAgentFactoryTest {
         CustomerWorkProperties props = new CustomerWorkProperties();
         props.getHarness().setWorkspaceDir("target/test-workspace");
 
-        HarnessAgent agent = factory(props).createHarnessAgent("conv-gen-options");
+        HarnessAgent agent = factory(props).createHarnessAgent("conv-gen-options", SUBJECT);
 
         assertNotNull(agent, "HarnessAgent 应成功构建（工厂已显式补 generateOptions 规避 #1644）");
         assertNotNull(agent.getStateStore(), "应挂载 StateStore");
@@ -145,7 +154,7 @@ class HarnessAgentFactoryTest {
         props.getHarness().getSandbox().setMode("local");
         props.getHarness().getSandbox().setIsolationScope("session");
 
-        HarnessAgent agent = factory(props).createHarnessAgent("conv-sandbox");
+        HarnessAgent agent = factory(props).createHarnessAgent("conv-sandbox", SUBJECT);
 
         assertNotNull(agent, "启用本地沙箱后 HarnessAgent 应成功构建");
     }

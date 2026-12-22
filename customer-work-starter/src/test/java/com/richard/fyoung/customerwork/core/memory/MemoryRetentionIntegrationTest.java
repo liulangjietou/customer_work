@@ -1,9 +1,11 @@
 package com.richard.fyoung.customerwork.core.memory;
 
 import com.richard.fyoung.customerwork.core.memory.entity.FactLogDO;
+import com.richard.fyoung.customerwork.core.memory.entity.HarnessMemoryDO;
 import com.richard.fyoung.customerwork.core.memory.entity.LongTermMemoryDO;
 import com.richard.fyoung.customerwork.core.memory.entity.MemoryConsentDO;
 import com.richard.fyoung.customerwork.core.memory.mapper.FactLogMapper;
+import com.richard.fyoung.customerwork.core.memory.mapper.HarnessMemoryMapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.LongTermMemoryMapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.MemoryConsentMapper;
 import com.richard.fyoung.customerwork.core.support.MybatisTestSupport;
@@ -37,6 +39,7 @@ class MemoryRetentionIntegrationTest {
     private LongTermMemoryMapper longTermMapper;
     private FactLogMapper factLogMapper;
     private MemoryConsentMapper consentMapper;
+    private HarnessMemoryMapper harnessMapper;
     private String marker;
 
     @BeforeEach
@@ -51,6 +54,7 @@ class MemoryRetentionIntegrationTest {
         SqlSessionTemplate template = new SqlSessionTemplate(factory);
         longTermMapper = template.getMapper(LongTermMemoryMapper.class);
         factLogMapper = template.getMapper(FactLogMapper.class);
+        harnessMapper = template.getMapper(HarnessMemoryMapper.class);
         consentMapper = template.getMapper(MemoryConsentMapper.class);
         marker = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
@@ -62,6 +66,7 @@ class MemoryRetentionIntegrationTest {
             deleteMarked("cw_long_term_memory");
             deleteMarked("cw_fact_log");
             deleteMarked("cw_memory_consent");
+            deleteMarked("cw_harness_memory");
             dataSource.close();
         }
     }
@@ -80,13 +85,16 @@ class MemoryRetentionIntegrationTest {
         properties.getMemory().setWithdrawnConsentRetentionDays(1);
         properties.getMemory().setRetentionCleanupBatchSize(100);
         MemoryRetentionService service = new MemoryRetentionService(properties,
-            provider(longTermMapper), provider(factLogMapper), provider(consentMapper));
+            provider(longTermMapper), provider(factLogMapper), provider(consentMapper), provider(harnessMapper));
 
         MemoryRetentionService.CleanupResult result = service.cleanup(0L);
 
         assertEquals(1, result.longTermDeleted());
         assertEquals(1, result.factLogDeleted());
         assertEquals(1, result.consentDeleted());
+        assertEquals(1, result.layeredDeleted());
+        assertEquals(0, countByScope("cw_harness_memory", oldScope));
+        assertEquals(1, countByScope("cw_harness_memory", recentScope));
         assertEquals(0, countByScope("cw_long_term_memory", oldScope));
         assertEquals(0, countByScope("cw_fact_log", oldScope));
         assertEquals(0, countByScope("cw_memory_consent", oldScope));
@@ -110,6 +118,13 @@ class MemoryRetentionIntegrationTest {
             fact.setFact("fact-" + marker);
             fact.setTs(timestamp);
             factLogMapper.insert(fact);
+
+            HarnessMemoryDO layered = new HarnessMemoryDO();
+            layered.setScopeId(scopeId);
+            layered.setScopeHash(memory.getScopeHash());
+            layered.setContent("{}");
+            layered.setUpdatedAtMs(timestamp);
+            harnessMapper.upsert(layered);
 
             MemoryConsentDO consent = new MemoryConsentDO();
             consent.setSubjectType(MemorySubjectType.USER.name());
