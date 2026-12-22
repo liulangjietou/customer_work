@@ -4,7 +4,7 @@
 # 构建上下文见 Dockerfile.web.dockerignore（根目录的 .dockerignore 排除了前端目录，这里不能沿用）。
 
 # ---- build stage ----
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 ARG APP
 WORKDIR /build
 COPY ${APP}/package.json ${APP}/package-lock.json ./
