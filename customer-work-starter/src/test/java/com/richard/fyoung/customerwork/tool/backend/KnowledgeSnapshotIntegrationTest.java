@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -105,6 +106,33 @@ class KnowledgeSnapshotIntegrationTest {
         assertEquals(mapper.search(query), mapper.searchSnapshot(query, snapshot));
         assertEquals(new MybatisKnowledgeBackend(mapper).searchKnowledge(query).block(),
             new SnapshotKnowledgeBackend(mapper, snapshot).searchKnowledge(query).block());
+    }
+
+    /** 用户按平常说话的方式提问，只要涉及已维护的条目就应当查到。 */
+    @ParameterizedTest
+    @CsvSource({
+        "我买的耳机不想要了怎么退款, 23",
+        "你好，请问能开票吗？, 11",
+        "电子的发票在哪里弄, 11",
+        "我上周买的蓝牙耳机左边完全没有声音想申请退款, 23",
+        "买了七天还可以退货吗, 23",
+        "有没有 cafe 的说明, 11"})
+    void conversationalQuestionsRecallTheMatchingEntryFirst(String question, long expectedId) {
+        assertEquals(expectedId, mapper.search(question).get(0).getId());
+    }
+
+    /** 只沾到零星几个字不算命中，否则既误导回答，又让这个缺口进不了待补充清单。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"隐私政策在哪里看", "会员积分怎么兑换", "你好在吗", "量子纠缠售后政策"})
+    void unrelatedQuestionsStayMissed(String question) {
+        assertEquals(List.of(), mapper.search(question));
+    }
+
+    @Test
+    void entryWithTheMaintainedKeywordOutranksEntriesThatOnlyMentionIt() {
+        seed("TenantA", 5, "物流", "发货说明", "退款退货期间的物流费用说明");
+        assertEquals(List.of(23L, 5L),
+            mapper.search("退款退货").stream().map(KnowledgeDO::getId).toList());
     }
 
     @Test

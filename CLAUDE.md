@@ -90,6 +90,11 @@
   ② **环境变量名要把连字符也写成下划线**（`counter-mode` → `COUNTER_MODE`），写成 `COUNTERMODE` 静默不生效；
   ③ 前端镜像由 `Dockerfile.web` 统一构建，用户端站点只转发用户自己用到的接口——H5 新增后端路径时要同步
   `docker/web/customer-work-app.conf.template`，漏了本地开发一切正常、部署后才 404。
+- 2026-12-22 常见问题检索支持口语问法（无迁移）：全模块 BUILD SUCCESS，starter 2404/6 skip、app-server 304、
+  customer-channel 82、admin 2290/1 skip、gateway 1，**合计 5081**（排除 `RedisSessionPersistenceTest`）。两条经验：
+  ① **检索测试的查询要用用户真实的说法**：旧实现是「条目原文包含用户整句话」，而用例全拿「退货」「发票」
+  这种单词去查，一直是绿的；② **命中规则宁严勿宽**：凑数的条目既误导回答，又让知识缺口统计不到它。
+  停用词与切词只在 `QueryTerms` 一处，长期记忆与常见问题共用；正式检索与候选评测共用 `KnowledgeRecallPolicy`。
 
 - 2026-09-25 意图分类不再转人工（无迁移，客服端仍从 **V31**、Admin 从 **V115** 核对）：全模块
   BUILD SUCCESS，starter 2356/6 skip、app-server 302、customer-channel 82、admin 2287/1 skip、gateway 1，

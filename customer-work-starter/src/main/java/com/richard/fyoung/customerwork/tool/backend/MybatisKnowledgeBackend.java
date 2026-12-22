@@ -7,8 +7,8 @@ import reactor.core.publisher.Mono;
 
 
 /**
- * 知识库后端的 MyBatis-Plus 实现：FAQ 条目落库到 {@code cw_knowledge}，检索用 LIKE 关键词匹配
- * （keyword / title / content 任一命中即召回，取前 5 条）。
+ * 知识库后端的 MyBatis-Plus 实现：FAQ 条目落库到 {@code cw_knowledge}，检索规则见
+ * {@link KnowledgeRecallPolicy}，取前 5 条。
  *
  * <p>输出带来源标注的格式对齐 {@link MockKnowledgeBackend}；召回走 {@link KnowledgeMapper#search} 的 XML。
  * 本类由 starter 的 {@code ToolBackendConfig} 在 {@code tool-backend.mode=jdbc} 时装配（种子数据集中在
