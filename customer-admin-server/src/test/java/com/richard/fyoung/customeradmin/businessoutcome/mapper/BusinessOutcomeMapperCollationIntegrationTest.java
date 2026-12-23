@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.businessoutcome.mapper;
 
+import com.richard.fyoung.customeradmin.businessoutcome.dto.RepeatQuestionRow;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
@@ -71,6 +72,12 @@ class BusinessOutcomeMapperCollationIntegrationTest {
                 assertEquals(1L, aggregate.getCsatRespondedSessions());
                 assertEquals(1L, aggregate.getCsatSatisfiedSessions());
                 assertEquals(5, aggregate.getAverageCsat().intValue());
+                assertEquals(5L, aggregate.getTotalCalls(), "评测调用不计入业务看板");
+                assertEquals(2L, aggregate.getConfirmRequestedSessions());
+                assertEquals(1L, aggregate.getUserConfirmedSessions(), "超时自动确认不算用户确认");
+                RepeatQuestionRow repeat = mapper.repeatQuestions("tenant-a", null, 0L, 1_000L);
+                assertEquals(2L, repeat.getAskedQuestions(), "寒暄与评测题不计入");
+                assertEquals(1L, repeat.getRepeatedQuestions());
 
                 List<BusinessOutcomeSessionRow> sessions = mapper.findSessions(
                     "tenant-a", null, 0L, 1_000L, 0L, 20);
@@ -112,6 +119,8 @@ class BusinessOutcomeMapperCollationIntegrationTest {
                     session_id VARCHAR(128) COLLATE utf8mb4_0900_ai_ci,
                     agent_code VARCHAR(64) COLLATE utf8mb4_0900_ai_ci,
                     start_time BIGINT NOT NULL,
+                    session_type VARCHAR(32) COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'CHAT',
+                    question TEXT COLLATE utf8mb4_0900_ai_ci,
                     success TINYINT NOT NULL,
                     total_tokens BIGINT,
                     model_cost_amount DECIMAL(30,14),
@@ -127,7 +136,19 @@ class BusinessOutcomeMapperCollationIntegrationTest {
                     tenant_id VARCHAR(64) COLLATE utf8mb4_unicode_ci NOT NULL,
                     session_id VARCHAR(128) COLLATE utf8mb4_unicode_ci,
                     handoff_at_ms BIGINT,
-                    handoff_reason VARCHAR(255)
+                    handoff_reason VARCHAR(255),
+                    id VARCHAR(64) COLLATE utf8mb4_unicode_ci,
+                    user_id VARCHAR(64) COLLATE utf8mb4_unicode_ci,
+                    status VARCHAR(32) COLLATE utf8mb4_unicode_ci
+                ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+                """);
+            statement.execute("""
+                CREATE TABLE cw_ticket_event (
+                    tenant_id VARCHAR(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+                    ticket_id VARCHAR(64) COLLATE utf8mb4_unicode_ci,
+                    event_type VARCHAR(32) COLLATE utf8mb4_unicode_ci,
+                    to_status VARCHAR(32) COLLATE utf8mb4_unicode_ci,
+                    actor_type VARCHAR(16) COLLATE utf8mb4_unicode_ci
                 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
                 """);
             statement.execute("""
@@ -138,12 +159,22 @@ class BusinessOutcomeMapperCollationIntegrationTest {
                 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci
                 """);
             statement.execute("INSERT INTO cw_agent_call_log "
-                + "(tenant_id, session_id, agent_code, start_time, success, total_tokens) VALUES "
-                + "('tenant-a', 'session-1', 'support-agent', 100, 1, 42), "
-                + "('tenant-a', 'tenant-collision', 'support-agent', 200, 1, 21)");
+                + "(tenant_id, session_id, agent_code, start_time, session_type, question, success, total_tokens) VALUES "
+                + "('tenant-a', 'session-1', 'support-agent', 100, 'CHAT', '退款多久到账', 1, 42), "
+                + "('tenant-a', 'session-1', 'support-agent', 110, 'CHAT', '谢谢', 1, 0), "
+                + "('tenant-a', 'session-1', 'support-agent', 120, 'CHAT', '谢谢', 1, 0), "
+                + "('tenant-a', 'tenant-collision', 'support-agent', 200, 'CHAT', ' 退款多久到账 ', 1, 21), "
+                + "('tenant-a', 'tenant-collision', 'support-agent', 210, 'CHAT', '怎么开发票', 1, 0), "
+                + "('tenant-a', 'eval-1', 'support-agent', 300, 'EVALUATION', '退款多久到账', 1, 5)");
             statement.execute("INSERT INTO cw_ticket VALUES "
-                + "('tenant-a', 'session-1', 100, 'need human'), "
-                + "('tenant-b', 'tenant-collision', 200, 'other tenant')");
+                + "('tenant-a', 'session-1', 100, 'need human', 'TK-1', 'u1', 'RESOLVED'), "
+                + "('tenant-a', 'tenant-collision', 0, NULL, 'TK-2', 'u1', 'RESOLVED'), "
+                + "('tenant-b', 'tenant-collision', 200, 'other tenant', 'TK-3', 'u9', 'RESOLVED')");
+            statement.execute("INSERT INTO cw_ticket_event VALUES "
+                + "('tenant-a', 'TK-1', 'MARK_RESOLVED', 'WAITING_CONFIRM', 'AGENT'), "
+                + "('tenant-a', 'TK-1', 'CONFIRM', 'RESOLVED', 'USER'), "
+                + "('tenant-a', 'TK-2', 'MARK_RESOLVED', 'WAITING_CONFIRM', 'AGENT'), "
+                + "('tenant-a', 'TK-2', 'CONFIRM', 'RESOLVED', 'SYSTEM')");
             statement.execute("INSERT INTO cw_csat_survey VALUES "
                 + "('tenant-a', 'session-1', 5), "
                 + "('tenant-b', 'tenant-collision', 1)");

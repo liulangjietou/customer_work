@@ -1,5 +1,8 @@
 package com.richard.fyoung.customeradmin.businessoutcome.service;
 
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.any;
+import com.richard.fyoung.customeradmin.businessoutcome.dto.RepeatQuestionRow;
 import com.richard.fyoung.customeradmin.businessoutcome.dto.BusinessOutcomeAggregateRow;
 import com.richard.fyoung.customeradmin.businessoutcome.dto.BusinessOutcomeSessionPageVO;
 import com.richard.fyoung.customeradmin.businessoutcome.dto.BusinessOutcomeSessionRow;
@@ -39,6 +42,7 @@ class BusinessOutcomeServiceTest {
         mapper = mock(BusinessOutcomeMapper.class);
         BusinessOutcomeGatewayProvider provider = mock(BusinessOutcomeGatewayProvider.class);
         when(provider.get()).thenReturn(new BusinessOutcomeGateway(mapper));
+        when(mapper.repeatQuestions(any(), any(), anyLong(), anyLong())).thenReturn(repeat(20L, 5L));
         Clock clock = Clock.fixed(Instant.parse("2026-08-22T09:00:00Z"), ZoneOffset.UTC);
         service = new BusinessOutcomeService(provider, clock);
     }
@@ -60,6 +64,9 @@ class BusinessOutcomeServiceTest {
             assertEquals("PARTIAL", result.tokenAvailability().status());
             assertEquals(new BigDecimal("4.25"), result.averageCsat());
             assertEquals(new BigDecimal("0.750000"), result.csatResponseRate());
+            assertEquals(new BigDecimal("0.250000"), result.csatUnansweredRate());
+            assertEquals(new BigDecimal("0.500000"), result.userConfirmedRate());
+            assertEquals(new BigDecimal("0.250000"), result.repeatedQuestionRate());
             assertEquals(new BigDecimal("0.666667"), result.csatSatisfiedRate());
             assertEquals(new BigDecimal("12.34560000000000"), result.totalCost());
             assertEquals("CNY", result.costCurrency());
@@ -69,6 +76,28 @@ class BusinessOutcomeServiceTest {
             assertTrue(result.definitions().autoResolvedProxy().contains("代理指标"));
             verify(mapper).aggregate("tenant-a", "support-agent", 1_000L, 2_000L);
         }
+    }
+
+    /** 没有样本不等于 0%：没人被请求确认、没人提问、没发过邀请时都返回空。 */
+    @Test
+    void summary_withoutSamples_shouldLeaveNewRatesEmpty() {
+        when(mapper.aggregate("tenant-a", null, 1_000L, 2_000L)).thenReturn(null);
+        when(mapper.repeatQuestions(any(), any(), anyLong(), anyLong())).thenReturn(repeat(0L, 0L));
+
+        try (MockedStatic<TenantSession> session = mockStatic(TenantSession.class)) {
+            session.when(TenantSession::effectiveTenant).thenReturn("tenant-a");
+            BusinessOutcomeSummaryVO result = service.summary(1_000L, 2_000L, null);
+            assertNull(result.userConfirmedRate());
+            assertNull(result.repeatedQuestionRate());
+            assertNull(result.csatUnansweredRate());
+        }
+    }
+
+    private static RepeatQuestionRow repeat(long asked, long repeated) {
+        RepeatQuestionRow row = new RepeatQuestionRow();
+        row.setAskedQuestions(asked);
+        row.setRepeatedQuestions(repeated);
+        return row;
     }
 
     @Test
@@ -176,6 +205,8 @@ class BusinessOutcomeServiceTest {
         row.setCsatRespondedSessions(6L);
         row.setCsatSatisfiedSessions(4L);
         row.setAverageCsat(new BigDecimal("4.250000"));
+        row.setConfirmRequestedSessions(4L);
+        row.setUserConfirmedSessions(2L);
         row.setModelSegmentCount(12L);
         row.setSettledCostSegmentCount(12L);
         row.setUnsettledCostSegmentCount(0L);

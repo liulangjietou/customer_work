@@ -95,8 +95,11 @@ onMounted(() => loadData())
       <div class="metric"><strong>{{ percent(summary?.successfulSessionRate) }}</strong><span>技术成功会话</span></div>
       <div class="metric primary"><strong>{{ percent(summary?.autoResolvedProxyRate) }}</strong><span>自动解决代理率</span></div>
       <div class="metric"><strong>{{ percent(summary?.handoffRate) }}</strong><span>转人工率</span></div>
+      <div class="metric" :title="summary?.definitions.userConfirmed"><strong>{{ percent(summary?.userConfirmedRate) }}</strong><span>用户确认解决率（{{ valueOrDash(summary?.userConfirmedSessions) }}/{{ valueOrDash(summary?.confirmRequestedSessions) }}）</span></div>
+      <div class="metric" :title="summary?.definitions.repeatQuestion"><strong>{{ percent(summary?.repeatedQuestionRate) }}</strong><span>同问题再次咨询率（{{ valueOrDash(summary?.repeatedQuestions) }}/{{ valueOrDash(summary?.askedQuestions) }}）</span></div>
       <div class="metric"><strong>{{ valueOrDash(summary?.averageCsat, 2) }}</strong><span>平均 CSAT（1-5）</span></div>
       <div class="metric"><strong>{{ percent(summary?.csatSatisfiedRate) }}</strong><span>满意率（≥4）</span></div>
+      <div class="metric"><strong>{{ percent(summary?.csatUnansweredRate) }}</strong><span>未响应满意度邀请</span></div>
       <div class="metric"><strong>{{ valueOrDash(summary?.totalTokens) }}</strong><span>已上报 Token</span></div>
       <div class="metric"><strong>{{ formatCost(summary?.totalCost, summary?.costCurrency) }}</strong><span>已结算模型成本</span></div>
       <div class="metric primary"><strong>{{ formatCost(summary?.costPerAutoResolvedSession, summary?.costCurrency) }}</strong><span>单次自动解决代理成本</span></div>

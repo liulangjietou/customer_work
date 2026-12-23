@@ -67,8 +67,6 @@ public class AgentImprovementCase {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long publishedAtMs;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private Long baselineSignalCount;
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long observationStartedAtMs;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long observationEndsAtMs;

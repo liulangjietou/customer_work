@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.core.service;
 
+import com.richard.fyoung.customerwork.data.calllog.AgentCallSessionType;
+import com.richard.fyoung.customerwork.data.calllog.AgentCallMeta;
 import com.richard.fyoung.customerwork.capability.semanticcache.SemanticCacheService;
 import com.richard.fyoung.customerwork.core.agent.CustomerServiceAgentFactory;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
@@ -62,6 +64,18 @@ class CustomerServiceStreamCacheTest {
         when(cache.captureGeneration()).thenReturn(CACHE_GENERATION);
         service = new CustomerServiceService(factory, stateManager, new CustomerWorkProperties(),
             empty(), empty(), empty(), empty(), providerOf(cache), empty());
+    }
+
+    /** 评测要考的是当前版本：不能拿缓存里的旧答案充数，也不能把评测答复写进缓存；日志要标成评测。 */
+    @Test
+    void chatForEvaluation_shouldBypassCacheAndMarkCallAsEvaluation() {
+        RuntimeContext context = RuntimeContext.builder().userId("tenant").sessionId("eval-1").build();
+        when(factory.contextFor("eval-1")).thenReturn(context);
+
+        service.chatForEvaluation("eval-1", "怎么退货").onErrorComplete().block();
+
+        verify(cache, never()).lookup(any(), anyString(), anyString());
+        assertEquals(AgentCallSessionType.EVALUATION, context.get(AgentCallMeta.class).sessionType());
     }
 
     @Test

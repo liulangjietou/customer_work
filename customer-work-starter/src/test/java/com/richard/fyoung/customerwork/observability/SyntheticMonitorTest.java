@@ -40,7 +40,7 @@ class SyntheticMonitorTest {
     @Test
     void normalReplyCountsUp() {
         CustomerServiceService service = mock(CustomerServiceService.class);
-        when(service.chat(anyString(), anyString())).thenReturn(Mono.just("您好，有什么可以帮您？"));
+        when(service.chatForEvaluation(anyString(), anyString())).thenReturn(Mono.just("您好，有什么可以帮您？"));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
         monitor(service, registry).probe();
@@ -53,7 +53,7 @@ class SyntheticMonitorTest {
     @Test
     void fallbackReplyCountsDegraded() {
         CustomerServiceService service = mock(CustomerServiceService.class);
-        when(service.chat(anyString(), anyString()))
+        when(service.chatForEvaluation(anyString(), anyString()))
             .thenReturn(Mono.just(CustomerServiceService.FALLBACK_REPLY));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
@@ -65,7 +65,7 @@ class SyntheticMonitorTest {
     @Test
     void emptyReplyCountsDown() {
         CustomerServiceService service = mock(CustomerServiceService.class);
-        when(service.chat(anyString(), anyString())).thenReturn(Mono.just(""));
+        when(service.chatForEvaluation(anyString(), anyString())).thenReturn(Mono.just(""));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
         monitor(service, registry).probe();
@@ -76,7 +76,7 @@ class SyntheticMonitorTest {
     @Test
     void errorCountsDownAndStillCleansUp() {
         CustomerServiceService service = mock(CustomerServiceService.class);
-        when(service.chat(anyString(), anyString())).thenReturn(Mono.error(new RuntimeException("model down")));
+        when(service.chatForEvaluation(anyString(), anyString())).thenReturn(Mono.error(new RuntimeException("model down")));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
         monitor(service, registry).probe();

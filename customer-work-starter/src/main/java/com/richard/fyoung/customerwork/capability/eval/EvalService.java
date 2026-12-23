@@ -192,7 +192,7 @@ public class EvalService {
         for (QualityEvalCase evalCase : cases) {
             String sessionId = EVAL_SESSION_PREFIX + UUID.randomUUID();
             try {
-                String reply = chatService.chat(sessionId, evalCase.input()).block();
+                String reply = chatService.chatForEvaluation(sessionId, evalCase.input()).block();
                 replies.add(reply == null ? "" : reply);
             } catch (Exception e) {
                 log.error("[EvalService] generate reply failed, errorCode={}, caseId={}",

@@ -367,6 +367,19 @@ public class CustomerServiceService {
      * @return 助手回复文本（Mono，非阻塞）
      */
     public Mono<String> chat(String sessionId, String userText) {
+        return chat(sessionId, userText, AgentCallSessionType.CHAT);
+    }
+
+    /**
+     * 评测与拨测专用入口：走与用户相同的智能体，但调用日志标记为评测，不计入线上效果与业务统计。
+     *
+     * <p>同时绕开语义缓存：命中缓存等于在考上一个版本的答案，写入缓存又会把评测答复发给真实用户。</p>
+     */
+    public Mono<String> chatForEvaluation(String sessionId, String userText) {
+        return chat(sessionId, userText, AgentCallSessionType.EVALUATION);
+    }
+
+    private Mono<String> chat(String sessionId, String userText, AgentCallSessionType sessionType) {
         log.info("[session {}] received user message: {}", sessionId, userText);
         QuotaDecision quota = quotaGuard.check(null);
         if (shouldRejectForQuota(quota)) {
@@ -375,8 +388,8 @@ public class CustomerServiceService {
         AgentSessionKey sessionKey = sessionKey(sessionId);
         touchSession(sessionKey);
         Mono<String> result;
-        if (semanticCache == null) {
-            result = invokeAgent(sessionKey, userText, new ReplyFinish());
+        if (semanticCache == null || sessionType == AgentCallSessionType.EVALUATION) {
+            result = invokeAgent(sessionKey, userText, new ReplyFinish(), sessionType);
         } else {
             SemanticCacheService.CacheGeneration cacheGeneration = semanticCache.captureGeneration();
             // 查缓存要调 Embedding（阻塞 HTTP），必须挪到弹性线程池，不能占用调用线程
@@ -400,7 +413,7 @@ public class CustomerServiceService {
     private Mono<String> invokeAgentAndCache(SemanticCacheService.CacheGeneration cacheGeneration,
                                              AgentSessionKey sessionKey, String userText) {
         ReplyFinish finish = new ReplyFinish();
-        return invokeAgent(sessionKey, userText, finish)
+        return invokeAgent(sessionKey, userText, finish, AgentCallSessionType.CHAT)
             .doOnNext(reply -> cacheReply(cacheGeneration, sessionKey.sessionId(), userText, reply, finish));
     }
 
@@ -409,11 +422,12 @@ public class CustomerServiceService {
      *
      * @param finish 出参：记下最终结果的结束原因，走了兜底时标记降级；调用方据此决定写不写缓存
      */
-    private Mono<String> invokeAgent(AgentSessionKey sessionKey, String userText, ReplyFinish finish) {
+    private Mono<String> invokeAgent(AgentSessionKey sessionKey, String userText, ReplyFinish finish,
+                                     AgentCallSessionType sessionType) {
         String sessionId = sessionKey.sessionId();
         Agent agent = resolveAgent(sessionKey);
         RuntimeContext ctx = agentFactory.contextFor(sessionId);
-        bindCallMeta(ctx, agent, userText);
+        bindCallMeta(ctx, agent, userText, sessionType);
 
         // 观察窗口在拿到会话锁之后打开：覆盖本轮 Agent 运行的全程，而不会记进排在前面那一轮的转人工
         return withSessionLock(sessionKey, () -> Mono.using(
@@ -599,7 +613,7 @@ public class CustomerServiceService {
         String sessionId = sessionKey.sessionId();
         Agent agent = resolveAgent(sessionKey);
         RuntimeContext ctx = agentFactory.contextFor(sessionId);
-        bindCallMeta(ctx, agent, userText);
+        bindCallMeta(ctx, agent, userText, AgentCallSessionType.CHAT);
 
         // 观察窗口在拿到会话锁之后打开、流终止（含取消与超时）时关闭，理由同 invokeAgent
         Flux<ChatStreamEvent> flux = withSessionLockFlux(sessionKey, Flux.using(
@@ -1019,14 +1033,15 @@ public class CustomerServiceService {
      * 绑定本次调用的元数据到 RuntimeContext，供 {@code AgentCallTimingMiddleware} 采集分段耗时。
      *
      * <p>8080 客服链路：username 取会话解析出的租户（{@code ctx.getUserId()}），agentCode/agentName 取
-     * Agent 名称，会话类型固定 CHAT，question 为本轮用户输入；requestId 缺省交由中间件回退 MDC。绑定异常
+     * Agent 名称，会话类型由入口决定（用户对话 CHAT、评测与拨测 EVALUATION），question 为本轮用户输入；requestId 缺省交由中间件回退 MDC。绑定异常
      * 不影响主对话链路（采集为旁路，防御式兜底最终收敛在中间件）。</p>
      */
-    private void bindCallMeta(RuntimeContext ctx, Agent agent, String userText) {
+    private void bindCallMeta(RuntimeContext ctx, Agent agent, String userText,
+                              AgentCallSessionType sessionType) {
         try {
             String agentName = agent == null ? null : agent.getName();
             ctx.put(AgentCallMeta.class, new AgentCallMeta(
-                null, ctx.getUserId(), agentName, agentName, AgentCallSessionType.CHAT, userText));
+                null, ctx.getUserId(), agentName, agentName, sessionType, userText));
         } catch (Exception e) {
             log.error("bind agent call meta failed, code={}", "CALLLOG-META-BIND-FAIL", e);
         }

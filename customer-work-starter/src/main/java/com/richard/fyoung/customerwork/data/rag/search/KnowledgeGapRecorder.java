@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.data.rag.search;
 
+import com.richard.fyoung.customerwork.data.calllog.AgentCallSessionType;
+import com.richard.fyoung.customerwork.data.calllog.AgentCallMeta;
 import com.richard.fyoung.customerwork.safety.security.AgentInvocationIdentity;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import io.agentscope.core.agent.RuntimeContext;
@@ -42,6 +44,11 @@ public interface KnowledgeGapRecorder {
     /** 在调度前冻结租户和来源；返回的旁路动作可在异步检索完成后执行。 */
     default Runnable captureMiss(String question, RuntimeContext context,
                                   KnowledgeGapEvidence.Path path, String executingAgent) {
+        AgentCallMeta meta = context == null ? null : context.get(AgentCallMeta.class);
+        if (meta != null && meta.sessionType() == AgentCallSessionType.EVALUATION) {
+            // 评测题反复跑，计进来会把排行顶成“用户最常问的”
+            return () -> { };
+        }
         AgentInvocationIdentity identity = context == null ? null : context.get(AgentInvocationIdentity.class);
         String tenant = identity == null ? TenantContext.get() : identity.tenantId();
         String session = context == null ? null : context.getSessionId();
