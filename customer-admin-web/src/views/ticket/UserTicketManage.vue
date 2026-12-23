@@ -95,6 +95,8 @@ const subscriptions = [
   }),
   ws.on('ticket_new', scheduleRefresh),
   ws.on('ticket_event', scheduleRefresh),
+  // 跨副本推送中断过：队列可能漏了新工单，按服务端记录刷新
+  ws.on('resync', scheduleRefresh),
   ws.on('after_sales_pending', notifyAfterSales),
 ]
 

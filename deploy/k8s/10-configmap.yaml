@@ -52,6 +52,11 @@ data:
   ADMIN_RUNTIME_PUBLISH_SIGNING_ENABLED: "true"
   ADMIN_RUNTIME_PUBLISH_SIGNING_KEY_ID: "runtime-config-primary"
   CUSTOMER_WORK_RUNTIME_CONFIG_ENABLED: "true"
+  # 本组实例服务的租户。后台按租户发布到 <dataId>-tenant-<租户码>，这里必须与
+  # ADMIN_RUNTIME_PUBLISH_ACK_IDENTITIES 里的租户一致，否则发布任务等不到任何实例确认。
+  NACOS_TENANT_CODE: "default"
+  # 须与 ADMIN_RUNTIME_PUBLISH_NACOS_NAMESPACE 相同
+  NACOS_NAMESPACE: "customer-work"
   CW_RUNTIME_CONFIG_SIGNATURE_REQUIRED: "true"
   CW_RUNTIME_CONFIG_SIGNING_KEY_ID: "runtime-config-primary"
   CW_RUNTIME_CONFIG_SUBSCRIBE_RETRY_MS: "10000"
@@ -107,10 +112,12 @@ data:
   ADMIN_GOVERNANCE_AUDIT_RETENTION_DAYS: "3650"
 
   # ---- 多副本必须项 ----
-  # 三个进程内实现切成 Redis 共享：不切就等于每个副本各有一份配额、各锁各的会话。
+  # 进程内实现切成 Redis 共享：不切就等于每个副本各有一份配额、各锁各的会话、只能通知连在自己身上的人。
   # 详见 deploy/k8s/README.md「多副本的前提」。
   CUSTOMER_WORK_DISTRIBUTED_COUNTER_MODE: "redis"
   CUSTOMER_WORK_DISTRIBUTED_SESSION_LOCK_MODE: "redis"
+  # 用户和坐席的长连接通常落在不同副本，实时消息与待办通知靠它送达
+  CUSTOMER_WORK_DISTRIBUTED_WS_DOWNSTREAM_MODE: "redis"
   # 定时巡检同一时刻只由一个副本执行，否则超时告警与自动流转会按副本数重复
   CUSTOMER_WORK_DISTRIBUTED_SCHEDULER_LEASE_ENABLED: "true"
   # 会话锁的持有超时要显著大于单次对话的最长处理时间，否则长响应会在处理中途失去互斥保护

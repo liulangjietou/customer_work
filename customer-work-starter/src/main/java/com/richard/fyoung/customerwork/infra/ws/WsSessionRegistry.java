@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import reactor.core.publisher.Sinks;
 
 import java.util.Map;
+import java.util.UUID;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -30,8 +31,8 @@ public class WsSessionRegistry {
     private static final Logger log = LoggerFactory.getLogger(WsSessionRegistry.class);
     private static final String SCOPE_DELIMITER = "\u001f";
 
-    private final Map<String, Sinks.Many<String>> userSinks = new ConcurrentHashMap<>();
-    private final Map<String, Sinks.Many<String>> agentSinks = new ConcurrentHashMap<>();
+    private final Map<String, Connection> userSinks = new ConcurrentHashMap<>();
+    private final Map<String, Connection> agentSinks = new ConcurrentHashMap<>();
     /** 先封锁登记、再扫描旧连接，配合 register 的写后复查闭合撤权并发窗口。 */
     private final Set<String> restrictedTenants = ConcurrentHashMap.newKeySet();
 
@@ -55,17 +56,27 @@ public class WsSessionRegistry {
     public WsSessionRegistry(ObjectMapper objectMapper, WsDownstreamBroadcaster broadcaster) {
         this.objectMapper = objectMapper;
         this.broadcaster = broadcaster;
-        this.broadcaster.subscribe(this::deliverFromBroadcast);
+        this.broadcaster.subscribe(new WsDownstreamBroadcaster.WsDownstreamDelivery() {
+            @Override
+            public boolean deliver(WsDownstreamTarget target, String id, String frameJson) {
+                return deliverFromBroadcast(target, id, frameJson);
+            }
+
+            @Override
+            public void resync() {
+                notifyResync();
+            }
+        });
     }
 
     /** 登记用户连接（顶号旧连接），返回该连接下行帧 Sink（处理器用其 asFlux() 作出站流）。 */
     public Sinks.Many<String> registerUser(String userId) {
-        return register(userSinks, scoped(userId), "user");
+        return register(userSinks, scoped(userId), "user", WsDownstreamTarget.USER_TAKEOVER);
     }
 
     /** 登记坐席连接（顶号旧连接），返回该连接下行帧 Sink。 */
     public Sinks.Many<String> registerAgent(String agentId) {
-        return register(agentSinks, scoped(agentId), "agent");
+        return register(agentSinks, scoped(agentId), "agent", WsDownstreamTarget.AGENT_TAKEOVER);
     }
 
     /** 注销用户连接（仅当当前登记的正是本 Sink 时移除，避免误删顶号后的新连接）。 */
@@ -88,18 +99,37 @@ public class WsSessionRegistry {
         return push(agentSinks, scoped(agentId), frame, "agent");
     }
 
-    /** 向全部在线坐席广播一帧（新工单进队列时唤起抢单）。 */
+    /** 向当前租户的全部在线坐席广播一帧（新工单进队列时唤起抢单），包含连在其他副本上的坐席。 */
     public void broadcastToAgents(WsFrame frame) {
         String json = serialize(frame);
         if (json == null) {
             return;
         }
-        String prefix = tenantId() + SCOPE_DELIMITER;
-        agentSinks.forEach((key, sink) -> {
-            if (key.startsWith(prefix)) {
-                sink.tryEmitNext(json);
+        String tenantKey = tenantId();
+        deliverToTenantAgents(tenantKey, json);
+        broadcaster.broadcast(WsDownstreamTarget.TENANT_AGENTS, tenantKey, json);
+    }
+
+    private boolean deliverToTenantAgents(String tenantKey, String json) {
+        String prefix = tenantKey + SCOPE_DELIMITER;
+        boolean delivered = false;
+        for (Map.Entry<String, Connection> entry : agentSinks.entrySet()) {
+            if (entry.getKey().startsWith(prefix)) {
+                delivered |= entry.getValue().sink().tryEmitNext(json).isSuccess();
             }
-        });
+        }
+        return delivered;
+    }
+
+    /** 广播通道有过中断：让本副本的连接按已保存的记录补拉，避免缺口一直留到下次重连。 */
+    private void notifyResync() {
+        String json = serialize(WsFrame.resync());
+        if (json == null) {
+            return;
+        }
+        userSinks.values().forEach(connection -> connection.sink().tryEmitNext(json));
+        agentSinks.values().forEach(connection -> connection.sink().tryEmitNext(json));
+        log.info("ws resync notified: users={}, agents={}", userSinks.size(), agentSinks.size());
     }
 
     /** 当前在线用户数（测试/可观测用）。 */
@@ -159,20 +189,22 @@ public class WsSessionRegistry {
             && restrictedTenants.contains(TenantContext.normalizedTenantKey(tenantId));
     }
 
-    private Sinks.Many<String> register(Map<String, Sinks.Many<String>> sinks, String id, String kind) {
+    private Sinks.Many<String> register(Map<String, Connection> sinks, String id, String kind,
+                                        WsDownstreamTarget takeover) {
         Sinks.Many<String> sink = Sinks.many().unicast().onBackpressureBuffer();
         String tenantKey = tenantKey(id);
         if (restrictedTenants.contains(tenantKey)) {
             sink.tryEmitComplete();
             return sink;
         }
-        Sinks.Many<String> previous = sinks.put(id, sink);
+        Connection connection = Connection.open(sink);
+        Connection previous = sinks.put(id, connection);
         if (previous != null) {
             // 先完成旧连接，避免撤权恰好发生在 put 之后时把被替换的旧 Sink 遗漏在扫描外。
-            previous.tryEmitComplete();
+            previous.sink().tryEmitComplete();
         }
         // check-then-register 与撤权扫描并发时，写后复查负责移除扫描可能错过的新连接。
-        if (restrictedTenants.contains(tenantKey) && sinks.remove(id, sink)) {
+        if (restrictedTenants.contains(tenantKey) && sinks.remove(id, connection)) {
             sink.tryEmitComplete();
             return sink;
         }
@@ -182,6 +214,9 @@ public class WsSessionRegistry {
         } else {
             log.info("ws {} connected: id={}", kind, id);
         }
+        // 移动网络下旧连接常常没有正常关闭。它若留在别的副本上，那边会把定向消息投给它并当作已送达，
+        // 新连接永远收不到，所以顶号必须跨副本生效。
+        broadcaster.broadcast(takeover, id, connection.openedAt());
         return sink;
     }
 
@@ -193,26 +228,27 @@ public class WsSessionRegistry {
         return scopedId.substring(0, delimiter);
     }
 
-    private void unregister(Map<String, Sinks.Many<String>> sinks, String id, Sinks.Many<String> sink) {
+    private void unregister(Map<String, Connection> sinks, String id, Sinks.Many<String> sink) {
         // 仅当映射里仍是本 Sink 时移除（顶号后新 Sink 已替换，旧连接注销不应误删新连接）
-        if (sinks.remove(id, sink)) {
+        Connection current = sinks.get(id);
+        if (current != null && current.sink() == sink && sinks.remove(id, current)) {
             sink.tryEmitComplete();
             log.info("ws disconnected: id={}", id);
         }
     }
 
-    private int disconnectByPrefix(Map<String, Sinks.Many<String>> sinks, String prefix) {
+    private int disconnectByPrefix(Map<String, Connection> sinks, String prefix) {
         int disconnected = 0;
-        for (Map.Entry<String, Sinks.Many<String>> entry : sinks.entrySet()) {
+        for (Map.Entry<String, Connection> entry : sinks.entrySet()) {
             if (entry.getKey().startsWith(prefix) && sinks.remove(entry.getKey(), entry.getValue())) {
-                entry.getValue().tryEmitComplete();
+                entry.getValue().sink().tryEmitComplete();
                 disconnected++;
             }
         }
         return disconnected;
     }
 
-    private boolean push(Map<String, Sinks.Many<String>> sinks, String id, WsFrame frame, String kind) {
+    private boolean push(Map<String, Connection> sinks, String id, WsFrame frame, String kind) {
         String json = serialize(frame);
         if (json == null) {
             return false;
@@ -231,9 +267,9 @@ public class WsSessionRegistry {
     }
 
     /** 只投递本副本持有的连接。 */
-    private boolean deliverLocally(Map<String, Sinks.Many<String>> sinks, String id, String json) {
-        Sinks.Many<String> sink = sinks.get(id);
-        return sink != null && sink.tryEmitNext(json).isSuccess();
+    private boolean deliverLocally(Map<String, Connection> sinks, String id, String json) {
+        Connection connection = sinks.get(id);
+        return connection != null && connection.sink().tryEmitNext(json).isSuccess();
     }
 
     /**
@@ -244,9 +280,44 @@ public class WsSessionRegistry {
      * 广播发生在请求线程之外，那时候没有租户上下文可用。</p>
      */
     private boolean deliverFromBroadcast(WsDownstreamTarget target, String id, String frameJson) {
-        Map<String, Sinks.Many<String>> sinks =
-            target == WsDownstreamTarget.USER ? userSinks : agentSinks;
-        return deliverLocally(sinks, id, frameJson);
+        return switch (target) {
+            case USER -> deliverLocally(userSinks, id, frameJson);
+            case AGENT -> deliverLocally(agentSinks, id, frameJson);
+            case TENANT_AGENTS -> deliverToTenantAgents(id, frameJson);
+            case USER_TAKEOVER -> supersede(userSinks, id, frameJson);
+            case AGENT_TAKEOVER -> supersede(agentSinks, id, frameJson);
+            case RESYNC -> {
+                notifyResync();
+                yield true;
+            }
+        };
+    }
+
+    /**
+     * 同一身份已在别的副本重新连接：结束本副本更早的连接。
+     *
+     * <p>必须比较建连次序。两个副本几乎同时建连时，对方较早的接管通知可能晚到，
+     * 不比较就会把更新的连接也结束掉，两边都断开。</p>
+     */
+    private boolean supersede(Map<String, Connection> sinks, String id, String takeoverOpenedAt) {
+        Connection current = sinks.get(id);
+        if (current == null || current.openedAt().compareTo(takeoverOpenedAt) >= 0 || !sinks.remove(id, current)) {
+            return false;
+        }
+        current.sink().tryEmitComplete();
+        log.info("ws connection superseded by another replica: id={}", id);
+        return true;
+    }
+
+    /**
+     * 一条在线连接。
+     *
+     * @param openedAt 建连次序：毫秒时间戳加随机后缀，按字符串比较；各副本对同一对连接得出相同先后
+     */
+    private record Connection(Sinks.Many<String> sink, String openedAt) {
+        private static Connection open(Sinks.Many<String> sink) {
+            return new Connection(sink, System.currentTimeMillis() + ":" + UUID.randomUUID());
+        }
     }
 
     /** 同名用户/坐席在不同租户下必须落入不同连接槽位。 */

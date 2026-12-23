@@ -48,6 +48,7 @@ import com.richard.fyoung.customerwork.infra.config.ModelCallTuning;
 import com.richard.fyoung.customerwork.infra.config.RuntimeConfigContentHasher;
 import com.richard.fyoung.customerwork.infra.config.RuntimeConfigSignature;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
+import com.richard.fyoung.customerwork.safety.tenant.TenantScopedDataIds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -497,11 +498,7 @@ public class CustomerWorkConfigPublisher {
     /** 灰度下发到指定租户的 dataId。 */
     public String grayDataId(String tenantCode) {
         String candidate = tenantCode == null ? null : tenantCode.trim();
-        if (!TenantContext.isValidTenantId(candidate)) {
-            throw new IllegalArgumentException("tenantCode format is invalid");
-        }
-        return properties.getNacos().getDataId() + "-tenant-"
-            + TenantContext.canonicalizeTenantId(candidate);
+        return TenantScopedDataIds.of(properties.getNacos().getDataId(), candidate);
     }
 
 

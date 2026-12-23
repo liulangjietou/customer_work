@@ -458,6 +458,7 @@ function connectWs() {
   chatSocket.on('chat_done', onWsChatDone)
   chatSocket.on('ticket_event', onWsTicketEvent)
   chatSocket.on('system', onWsSystem)
+  chatSocket.on('resync', onWsResync)
   chatSocket.on('error', onWsError)
   chatSocket.connect(auth.token)
 }
@@ -473,6 +474,7 @@ function disconnectWs() {
   chatSocket.off('chat_done', onWsChatDone)
   chatSocket.off('ticket_event', onWsTicketEvent)
   chatSocket.off('system', onWsSystem)
+  chatSocket.off('resync', onWsResync)
   chatSocket.off('error', onWsError)
   chatSocket.close()
 }
@@ -491,6 +493,12 @@ async function onWsOpen() {
   wsReconnecting.value = false
   if (!sessionId.value || initializationError.value) return
   await synchronizeConversation()
+}
+
+/** 服务端提示实时推送可能有缺口：连接没断，但要按已保存的记录核对一次。 */
+function onWsResync() {
+  if (!sessionId.value || initializationError.value) return
+  void synchronizeConversation()
 }
 
 async function synchronizeConversation() {

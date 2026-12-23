@@ -1,6 +1,9 @@
 package com.richard.fyoung.customerwork.infra.config.properties;
 
+import com.richard.fyoung.customerwork.safety.tenant.LegacyTenantCompatibility;
 import com.richard.fyoung.customerwork.safety.tenant.TenantAccessConstants;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
+import com.richard.fyoung.customerwork.safety.tenant.TenantScopedDataIds;
 import lombok.Data;
 
 import java.util.ArrayList;
@@ -93,4 +96,30 @@ public class NacosProperties {
 
     /** 可用快照允许失联后继续使用的最长时间；超时后拒绝新请求，0 表示不做失联超时。 */
     private long tenantAccessMaxStalenessMs = 30000;
+
+    /** 规范后的部署租户码，未配置时为 null；兼容旧部署的历史租户字面量。 */
+    public String effectiveTenantCode() {
+        if (tenantCode == null || tenantCode.isBlank()) {
+            return null;
+        }
+        String trimmed = tenantCode.trim();
+        return LegacyTenantCompatibility.PLATFORM_TENANT_ID.equals(trimmed)
+            ? TenantContext.DEFAULT : TenantContext.canonicalizeTenantId(trimmed);
+    }
+
+    /**
+     * 本实例实际订阅的运行时配置 dataId，与后台按租户发布的目标使用同一命名规则。
+     *
+     * <p>多租户开启或配置了租户码时只认租户专属键；多租户开启却没有租户码属于部署错误，直接拒绝。</p>
+     */
+    public String subscribedRuntimeConfigDataId(boolean tenantEnabled) {
+        String effective = effectiveTenantCode();
+        if (effective != null) {
+            return TenantScopedDataIds.of(runtimeConfigDataId, effective);
+        }
+        if (tenantEnabled) {
+            throw new IllegalStateException("nacos.tenant-code is required in multi-tenant mode");
+        }
+        return runtimeConfigDataId;
+    }
 }

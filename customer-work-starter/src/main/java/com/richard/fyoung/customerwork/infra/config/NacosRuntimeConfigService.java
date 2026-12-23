@@ -8,7 +8,6 @@ import com.alibaba.nacos.api.exception.NacosException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.richard.fyoung.customerwork.data.outbox.OutboxService;
-import com.richard.fyoung.customerwork.safety.tenant.LegacyTenantCompatibility;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -144,7 +143,7 @@ public class NacosRuntimeConfigService implements DisposableBean {
             boundConfigService = candidate;
             subscribed.set(true);
             log.info("[Nacos] runtime config hot-update enabled, dataId={}, group={}",
-                subscriptionDataId(cfg), cfg.getGroup());
+                cfg.subscribedRuntimeConfigDataId(properties.getTenant().isEnabled()), cfg.getGroup());
             return true;
         } catch (Exception e) {
             shutdownQuietly(candidate);
@@ -164,7 +163,7 @@ public class NacosRuntimeConfigService implements DisposableBean {
      */
     void bind(ConfigService configService) throws NacosException {
         NacosProperties cfg = properties.getNacos();
-        String dataId = subscriptionDataId(cfg);
+        String dataId = cfg.subscribedRuntimeConfigDataId(properties.getTenant().isEnabled());
         String initial = configService.getConfig(dataId, cfg.getGroup(), cfg.getTimeoutMs());
         if (!StringUtils.hasText(initial) && tenantScopedMode(cfg)) {
             log.error("tenant runtime config missing, keep last safe config, code={}, dataId={}",
@@ -190,39 +189,8 @@ public class NacosRuntimeConfigService implements DisposableBean {
         });
     }
 
-    private String subscriptionDataId(NacosProperties cfg) {
-        if (!tenantScopedMode(cfg)) {
-            return cfg.getRuntimeConfigDataId();
-        }
-        String tenantDataId = tenantDataId(cfg);
-        if (tenantDataId == null) {
-            throw new IllegalStateException("nacos.tenant-code is required in multi-tenant mode");
-        }
-        return tenantDataId;
-    }
-
     private boolean tenantScopedMode(NacosProperties cfg) {
-        return properties.getTenant().isEnabled() || configuredTenantCode(cfg) != null;
-    }
-
-    /** 租户专属 dataId；未配租户码时返回 null（单租户部署不受灰度机制影响）。 */
-    private String tenantDataId(NacosProperties cfg) {
-        String tenantCode = configuredTenantCode(cfg);
-        if (tenantCode == null) {
-            return null;
-        }
-        return cfg.getRuntimeConfigDataId() + "-tenant-" + tenantCode;
-    }
-
-    /** 兼容旧部署环境变量；运行期只暴露 default，不让历史字面量重新进入上下文或 dataId。 */
-    private String configuredTenantCode(NacosProperties cfg) {
-        String tenantCode = cfg.getTenantCode();
-        if (tenantCode == null || tenantCode.isBlank()) {
-            return null;
-        }
-        String trimmed = tenantCode.trim();
-        return LegacyTenantCompatibility.PLATFORM_TENANT_ID.equals(trimmed)
-            ? TenantContext.DEFAULT : TenantContext.canonicalizeTenantId(trimmed);
+        return properties.getTenant().isEnabled() || cfg.effectiveTenantCode() != null;
     }
 
     /**
@@ -413,14 +381,14 @@ public class NacosRuntimeConfigService implements DisposableBean {
 
     /** 在当前部署租户上下文中先阻断缓存读写并清理旧代际。 */
     private void beginSemanticCacheTransition(String nextContentHash) {
-        String configuredTenant = configuredTenantCode(properties.getNacos());
+        String configuredTenant = properties.getNacos().effectiveTenantCode();
         String tenant = configuredTenant == null ? TenantContext.DEFAULT : configuredTenant;
         TenantContext.runWith(tenant, () -> cacheInvalidator.beginTransition(nextContentHash));
     }
 
     /** 应用成功才提交新 contentHash 代际；失败则恢复旧代际，候选配置期间不产生缓存写入。 */
     private void finishSemanticCacheTransition(String nextContentHash, boolean applied) {
-        String configuredTenant = configuredTenantCode(properties.getNacos());
+        String configuredTenant = properties.getNacos().effectiveTenantCode();
         String tenant = configuredTenant == null ? TenantContext.DEFAULT : configuredTenant;
         TenantContext.runWith(tenant, () -> {
             if (applied) {
@@ -451,7 +419,7 @@ public class NacosRuntimeConfigService implements DisposableBean {
             RuntimeConfigAck ack = new RuntimeConfigAck(revision, contentHash, resolveInstanceId(nacos),
                 status, reason, System.currentTimeMillis());
             String payload = objectMapper.writeValueAsString(ack);
-            String configuredTenant = configuredTenantCode(nacos);
+            String configuredTenant = nacos.effectiveTenantCode();
             String tenant = configuredTenant == null ? TenantContext.DEFAULT : configuredTenant;
             TenantContext.runWith(tenant, () ->
                 outboxService.publish(RuntimeConfigAckOutboxHandler.TYPE, revision, payload));

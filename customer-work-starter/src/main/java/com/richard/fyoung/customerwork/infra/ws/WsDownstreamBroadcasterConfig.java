@@ -3,6 +3,7 @@ package com.richard.fyoung.customerwork.infra.ws;
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.DistributedProperties;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +12,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import com.richard.fyoung.customerwork.infra.counter.WindowCounter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import java.time.Duration;
 
 /**
  * 下行推送广播器装配：与限流计数、会话锁同一套「进程内默认 + Redis 可选」模式。
@@ -25,7 +28,8 @@ public class WsDownstreamBroadcasterConfig {
     @Bean
     @ConditionalOnMissingBean
     public WsDownstreamBroadcaster wsDownstreamBroadcaster(
-            CustomerWorkProperties properties, ObjectProvider<RedissonClient> redissonProvider) {
+            CustomerWorkProperties properties, ObjectProvider<RedissonClient> redissonProvider,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
         DistributedProperties cfg = properties.getDistributed();
         if (!StoreModes.isRedis(cfg.getWsDownstreamMode())) {
             return new NoOpWsDownstreamBroadcaster();
@@ -38,7 +42,8 @@ public class WsDownstreamBroadcasterConfig {
                 + "fallback to single-node behaviour, code={}", "WS-BROADCAST-CLIENT-MISSING");
             return new NoOpWsDownstreamBroadcaster();
         }
-        return new RedissonWsDownstreamBroadcaster(redisson, cfg.getWsDownstreamTopic());
+        return new RedissonWsDownstreamBroadcaster(redisson, cfg.getWsDownstreamTopic(),
+            meterRegistryProvider.getIfAvailable(), Duration.ofSeconds(cfg.getWsDownstreamRecoverySeconds()));
     }
 
     /**

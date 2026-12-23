@@ -34,6 +34,11 @@ final class K8sManifestEnvironment {
     }
 
     static StandardEnvironment load(Map<String, String> containerEnv) throws IOException {
+        return load(MAIN_RESOURCES, containerEnv);
+    }
+
+    /** 用指定模块的生产配置还原环境：两个服务共用同一份清单，跨服务契约要能各绑一次。 */
+    static StandardEnvironment load(String mainResources, Map<String, String> containerEnv) throws IOException {
         Map<String, Object> variables = new HashMap<>();
         variables.putAll(section("10-configmap.yaml", "data"));
         variables.putAll(section("20-secret.example.yaml", "stringData"));
@@ -49,7 +54,7 @@ final class K8sManifestEnvironment {
         // 走文件系统：测试类路径下可能有同名的精简配置遮蔽主配置
         for (String file : List.of("application-prod.yml", "application.yml")) {
             for (PropertySource<?> source : new YamlPropertySourceLoader()
-                .load(file, new FileSystemResource(MAIN_RESOURCES + file))) {
+                .load(file, new FileSystemResource(mainResources + file))) {
                 environment.getPropertySources().addLast(source);
             }
         }
