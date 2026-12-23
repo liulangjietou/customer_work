@@ -77,6 +77,19 @@ class MybatisChatMessageStoreTest {
     }
 
     @Test
+    void findLatest_shouldFilterBySenderAndCursor() {
+        String session = "s-it-" + UUID.randomUUID();
+        store.append(ChatMessage.of("MSG-" + UUID.randomUUID(), session, null, TicketActorType.USER, "u1", "第一问"));
+        ChatMessage reply = store.append(ChatMessage.of("MSG-" + UUID.randomUUID(), session, null,
+            TicketActorType.BOT, null, "第一答"));
+        store.append(ChatMessage.of("MSG-" + UUID.randomUUID(), session, null, TicketActorType.USER, "u1", "第二问"));
+
+        assertEquals("第一问", store.findLatest(session, TicketActorType.USER, reply.id()).orElseThrow().content());
+        assertEquals("第二问", store.findLatest(session, TicketActorType.USER, null).orElseThrow().content());
+        assertTrue(store.findLatest(session, TicketActorType.BOT, reply.id()).isEmpty());
+    }
+
+    @Test
     void findByTicket_shouldFilterByTicketDimension() {
         String session = "s-it-" + UUID.randomUUID();
         String ticketId = "TK-it-" + UUID.randomUUID();

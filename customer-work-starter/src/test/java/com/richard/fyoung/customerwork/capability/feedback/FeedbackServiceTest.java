@@ -104,6 +104,18 @@ class FeedbackServiceTest {
     }
 
     @Test
+    void submitSameDownTwice_shouldCountOnce() {
+        FactLog factLog = new InMemoryTestFactLog();
+        FeedbackService svc = newService(factLog);
+
+        svc.submit("tenantA:sess-1", "MSG-1", FeedbackType.DOWN, "答非所问");
+        svc.submit("tenantA:sess-1", "MSG-1", FeedbackType.DOWN, "答非所问");
+
+        assertEquals(1, factLog.read("tenantA").size());
+        assertEquals(1, badcaseStore.query(BadcaseQuery.pending(0, 10)).size());
+    }
+
+    @Test
     void submitDown_shouldEnqueueBadcaseForReview() {
         FeedbackService svc = newService(new InMemoryTestFactLog());
 

@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.data.chatlog;
 
+import com.richard.fyoung.customerwork.data.ticket.TicketActorType;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -35,6 +36,12 @@ public class InMemoryChatMessageStore implements ChatMessageStore {
     @Override
     public Optional<ChatMessage> findByMessageId(String messageId) {
         return messageId == null ? Optional.empty() : Optional.ofNullable(messages.get(messageId));
+    }
+
+    @Override
+    public Optional<ChatMessage> findLatest(String sessionId, TicketActorType senderType, Long beforeId) {
+        return page(m -> sessionId != null && sessionId.equals(m.sessionId()) && m.senderType() == senderType,
+            beforeId, 1).stream().findFirst();
     }
 
     @Override

@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.capability.badcase;
 
+import java.nio.charset.StandardCharsets;
+import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.richard.fyoung.customerwork.capability.eval.EvalCaseSource;
 import com.richard.fyoung.customerwork.capability.eval.EvalCaseStore;
 import com.richard.fyoung.customerwork.capability.eval.EvalType;
@@ -42,9 +44,6 @@ public class BadcaseService {
 
     private static final Logger log = LoggerFactory.getLogger(BadcaseService.class);
 
-    /** 回查对话上下文时往前看的消息条数：够覆盖一问一答及少量穿插的系统消息。 */
-    private static final int CONTEXT_LOOKBACK = 20;
-
     /** 回流生成的知识条目的来源标注，便于日后审计"这条知识哪来的"。 */
     private static final String KNOWLEDGE_SOURCE_PREFIX = "badcase:";
 
@@ -73,13 +72,23 @@ public class BadcaseService {
      * <p>会尝试从聊天留痕回查"用户问了什么、AI 答了什么"：只给运营一个 messageId，
      * 筛选界面就没法用——没人能凭一串 ID 判断该不该回流。</p>
      *
+     * <p>同一条消息重复点踩只保留一条：还没处理的更新留言，已处理的原样返回，不重新翻出来。</p>
+     *
      * @return 记录成功返回 badcase，失败返回空
      */
+    @Transactional
     public Optional<Badcase> record(BadcaseSource source, String sessionId, String messageId, String detail) {
         try {
+            String id = badcaseId(source, messageId);
+            // 先普通查询再加锁：直接对不存在的主键加锁会产生间隙锁，两次并发登记可能互相死锁
+            Optional<Badcase> existing = store.find(id).isEmpty() ? Optional.empty() : store.findForUpdate(id);
+            if (existing.isPresent() && !existing.get().isPending()) {
+                return existing;
+            }
             DialogContext context = resolveContext(sessionId, messageId);
-            Badcase badcase = new Badcase(UUID.randomUUID().toString(), source, sessionId, messageId,
-                context.userInput(), context.agentReply(), detail, System.currentTimeMillis());
+            Badcase badcase = new Badcase(id, source, sessionId, messageId,
+                context.userInput(), context.agentReply(), detail,
+                existing.map(Badcase::getCreatedAtMs).orElseGet(System::currentTimeMillis));
             store.save(badcase);
             log.info("badcase recorded: id={}, source={}, sessionId={}",
                 badcase.getId(), source, sessionId);
@@ -190,35 +199,31 @@ public class BadcaseService {
         if (chatStore == null || !StringUtils.hasText(sessionId)) {
             return DialogContext.empty();
         }
-        // findBySession 返回按 id 升序的一页，最新的在末尾
-        List<ChatMessage> messages = chatStore.findBySession(sessionId, null, CONTEXT_LOOKBACK);
-        int replyIndex = locateReply(messages, messageId);
-        if (replyIndex < 0) {
+        // 给了 messageId 就精确定位，没给（质检来源）则取最后一条机器人回复
+        Optional<ChatMessage> located = StringUtils.hasText(messageId)
+            ? chatStore.findByMessageId(messageId)
+            : chatStore.findLatest(sessionId, TicketActorType.BOT, null);
+        if (located.isEmpty()) {
             return DialogContext.empty();
         }
-        String agentReply = messages.get(replyIndex).content();
-        // 机器人回复往前找最近一条用户消息，中间可能穿插系统消息
-        for (int i = replyIndex - 1; i >= 0; i--) {
-            if (messages.get(i).senderType() == TicketActorType.USER) {
-                return new DialogContext(messages.get(i).content(), agentReply);
-            }
+        ChatMessage reply = located.get();
+        if (!sessionId.equals(reply.sessionId())) {
+            log.error("badcase message belongs to another session, errorCode={}, sessionId={}, messageId={}",
+                "BADCASE-SESSION-MISMATCH", sessionId, messageId);
+            return DialogContext.empty();
         }
-        return new DialogContext(null, agentReply);
+        String userInput = chatStore.findLatest(sessionId, TicketActorType.USER, reply.id())
+            .map(ChatMessage::content).orElse(null);
+        return new DialogContext(userInput, reply.content());
     }
 
-    /** 定位被反馈的那条回复：给了 messageId 就精确匹配，没给（质检来源）则取最后一条机器人回复。 */
-    private int locateReply(List<ChatMessage> messages, String messageId) {
-        for (int i = messages.size() - 1; i >= 0; i--) {
-            ChatMessage message = messages.get(i);
-            if (StringUtils.hasText(messageId)) {
-                if (messageId.equals(message.messageId())) {
-                    return i;
-                }
-            } else if (message.senderType() == TicketActorType.BOT) {
-                return i;
-            }
+    /** 指向具体消息的信号用固定编号，重复点踩落在同一条上；质检针对一批回复，每次都是新的一条。 */
+    private static String badcaseId(BadcaseSource source, String messageId) {
+        if (!StringUtils.hasText(messageId)) {
+            return UUID.randomUUID().toString();
         }
-        return -1;
+        String key = TenantContext.get() + '|' + source + '|' + messageId;
+        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
     /** 回查到的对话上下文。 */

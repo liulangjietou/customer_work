@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.capability.feedback;
 
+import java.util.Objects;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customerwork.capability.badcase.BadcaseService;
 import com.richard.fyoung.customerwork.capability.badcase.BadcaseSource;
@@ -61,10 +62,15 @@ public class FeedbackService {
     public MessageFeedback submit(String sessionId, String messageId, FeedbackType type, String comment) {
         MessageFeedback feedback = new MessageFeedback(messageId, sessionId, type, comment,
             System.currentTimeMillis());
+        boolean repeated = store.find(messageId)
+            .filter(last -> last.type() == type && Objects.equals(last.comment(), comment)).isPresent();
         store.save(feedback);
         log.info("feedback submitted: messageId={}, sessionId={}, type={}", messageId, sessionId, type);
         if (type == FeedbackType.DOWN) {
-            recordNegativeFeedback(feedback);
+            // 事实流水只增不改，原样重复提交不再追加，免得一次不满被数成多次
+            if (!repeated) {
+                recordNegativeFeedback(feedback);
+            }
             collectBadcase(feedback);
         }
         return feedback;

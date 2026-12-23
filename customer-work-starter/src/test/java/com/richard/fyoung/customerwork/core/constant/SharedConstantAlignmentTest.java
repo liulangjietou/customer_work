@@ -104,6 +104,9 @@ class SharedConstantAlignmentTest {
         "image",
         // 工单 WS 事件帧的字段名 vs Jev 决策事件（后台时间线）的载荷字段名，两套协议各自演进
         "title",
+        // 实例内 WS 会话键的分隔符 vs 退款申请指纹的字段分隔符：前者只在内存里，后者参与落库的指纹，
+        // 改任一侧都不要求另一侧同步
+        "\\u001f",
         // 框架 todo_write 工具入参 schema 的字段名（由 TodoTools.TodoItem 定义）
         // vs 本项目 WS 帧的契约字段名。两者的所有权完全不同：
         // 前者跟着框架升级走，后者是我们与前端的约定。绑在一起会让"框架改了字段名"

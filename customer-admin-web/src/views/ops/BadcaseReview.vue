@@ -241,7 +241,7 @@ onMounted(loadList)
         <el-table-column label="用户问" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.userInput">{{ row.userInput }}</span>
-            <span v-else class="muted">（未开聊天留痕，无上下文）</span>
+            <span v-else class="muted">（找不到原提问）</span>
           </template>
         </el-table-column>
         <el-table-column label="AI 答" show-overflow-tooltip>
@@ -302,7 +302,7 @@ onMounted(loadList)
             <span class="hint source-hint">{{ SOURCE_LABELS[current.source].hint }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="用户问">
-            {{ current.userInput || '（未开聊天留痕，无上下文）' }}
+            {{ current.userInput || '（找不到原提问）' }}
           </el-descriptions-item>
           <el-descriptions-item label="AI 答">{{ current.agentReply || '-' }}</el-descriptions-item>
           <el-descriptions-item label="原始信号">{{ current.detail || '-' }}</el-descriptions-item>
@@ -383,8 +383,8 @@ onMounted(loadList)
             type="warning"
             show-icon
             :closable="false"
-            title="缺少用户输入，无法转成评测用例"
-            description="登记时聊天留痕不可用。开启 chat-log.store-mode=jdbc 后新产生的 badcase 才会带上下文。"
+            title="找不到用户当时的提问，无法转成评测用例"
+            description="原对话在登记时已被清理，或当时没有保存聊天记录（chat-log.store-mode=jdbc 才会保存）。仍可补充知识库条目或忽略。"
           />
           <el-form v-else ref="evalFormRef" :model="evalForm" :rules="evalRules" :disabled="submitting" label-width="88px">
             <el-form-item label="用例编号" prop="caseId">

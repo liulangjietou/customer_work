@@ -58,6 +58,18 @@ public class MybatisChatMessageStore implements ChatMessageStore {
     }
 
     @Override
+    public Optional<ChatMessage> findLatest(String sessionId, TicketActorType senderType, Long beforeId) {
+        try {
+            return Optional.ofNullable(chatMessageMapper.findLatest(sessionId, senderType.name(), beforeId))
+                .map(this::toMessage);
+        } catch (Exception e) {
+            log.error("chat message query failed, code={}, dim={}, value={}",
+                "CHATLOG-FINDLATEST-FAIL", "session_id", sessionId, e);
+            throw new DataAccessResourceFailureException("failed to read latest session message", e);
+        }
+    }
+
+    @Override
     public List<ChatMessage> findBySession(String sessionId, Long beforeId, int limit) {
         try {
             List<ChatMessageDO> desc = chatMessageMapper.findBySessionPage(sessionId, beforeId, Math.max(limit, 0));
