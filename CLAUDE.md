@@ -38,6 +38,21 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-23 退租归档与擦除（Admin 用掉 **V117**、下一版本从 **V118** 核对；客服端仍从 **V32**）：全模块
+  0 失败 0 错误，starter 2475/2 skip、app-server 319、customer-channel 94、admin 2348/1 skip、gateway 1，**合计 5237**
+  （排除 `RedisSessionPersistenceTest`；admin 与其余模块分两份克隆并行跑）。六条约定：
+  ① **按字节比较租户编码，转换必须落在列上**：`tenant_id = ? AND tenant_id = CAST(? AS BINARY)` 的第二个条件会被
+  MySQL 用第一个等式的常量替换掉，大小写不同的租户照样命中。删除、跨租户导出一律写
+  `CAST(col AS BINARY) = CAST(? AS BINARY)`；
+  ② **新增没有 `tenant_id` 的表、名称像凭据的列，要在 `TenantTablePolicy` 登记**，否则退租漏擦或把凭据写进归档，
+  `TenantTablePolicyContractTest` 对着结构快照拦；新增 Redis 键、对象存储目录没有门禁，要手工加进 `TenantDataStores`；
+  ③ **新增跨租户后台巡检要排除已退租租户**，否则会让归档反复失效、擦除后又写出新数据，还会继续产生模型费用。
+  内置调度的认领记录就是这样漏的：先写认领、后判断退租；
+  ④ **MinIO 落在 macOS 目录上时键名不分大小写**，大小写不同的两个对象会互相覆盖，别拿它验证大小写隔离；
+  ⑤ 改归档、擦除、清单任一环节，跑 `TenantOffboardingDrillTest`（需 MySQL + Redis + MinIO + Nacos，不可达会跳过，看清是否真跑了）。
+  ⑥ **关闭整个 Spring 上下文的测试（`@DirtiesContext`）要还原 Sa-Token 全局 DAO**：`SaManager` 是静态的，
+  上下文关闭后仍指向已销毁的 Redis 连接，后面用到它的测试类才报错，单独跑恒绿。照 `TenantOffboardingDrillTest` 的写法。
+
 - 2026-12-23 发布闭环补齐（Admin 用掉 **V116**、下一版本从 **V117** 核对；客服端仍从 **V32**）：全模块 BUILD SUCCESS，
   starter 2475/2 skip、app-server 319、customer-channel 94、admin 2336/1 skip、gateway 1，**合计 5225**
   （排除 `RedisSessionPersistenceTest`；admin 与其余模块分两份克隆并行跑）。五条约定：
