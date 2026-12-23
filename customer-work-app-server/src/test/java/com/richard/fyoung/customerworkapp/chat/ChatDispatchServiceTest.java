@@ -1,5 +1,9 @@
 package com.richard.fyoung.customerworkapp.chat;
 
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import com.richard.fyoung.customerwork.data.ticket.TicketStatus;
+import com.richard.fyoung.customerwork.data.ticket.SessionOpening;
 import com.richard.fyoung.customerwork.data.chatlog.ChatLogService;
 import com.richard.fyoung.customerwork.data.chatlog.ChatMessage;
 import com.richard.fyoung.customerwork.data.chatlog.InMemoryChatMessageStore;
@@ -247,15 +251,77 @@ class ChatDispatchServiceTest {
     void noActiveTicket_shouldCreateNewTicket() {
         Ticket created = aiServing();
         when(ticketService.findActiveBySession(SESSION_ID)).thenReturn(Optional.empty());
-        when(ticketService.createForSession(SESSION_ID, USER_ID, null, TicketCategory.CONSULT))
-            .thenReturn(created);
+        when(ticketService.openForUser(SESSION_ID, USER_ID, TicketCategory.CONSULT))
+            .thenReturn(new SessionOpening(created, false));
         doReturn(Optional.of(created)).when(ticketService).findForUpdate("TK-1");
         when(keywordDetector.hit(anyString())).thenReturn(false);
         when(chatTurnService.stream(anyString(), anyString(), anyString())).thenReturn(turn("hi"));
 
         StepVerifier.create(dispatch.onUserMessage(user, SESSION_ID, "你好")).verifyComplete();
 
-        verify(ticketService).createForSession(SESSION_ID, USER_ID, null, TicketCategory.CONSULT);
+        verify(ticketService).openForUser(SESSION_ID, USER_ID, TicketCategory.CONSULT);
+    }
+
+    /** 直接往旧会话发消息也算开启会话，不能绕过“同时只有一个进行中的会话”。 */
+    @Test
+    void messageToAnotherSession_shouldBeRejectedWhileOneIsActive() {
+        Ticket elsewhere = Ticket.create("TK-2", "u" + USER_ID + ":conv-other", USER_ID, null, TicketCategory.CONSULT);
+        when(ticketService.findActiveBySession(SESSION_ID)).thenReturn(Optional.empty());
+        when(ticketService.openForUser(SESSION_ID, USER_ID, TicketCategory.CONSULT))
+            .thenReturn(new SessionOpening(elsewhere, true));
+
+        StepVerifier.create(dispatch.onUserMessage(user, SESSION_ID, "你好")).verifyComplete();
+
+        verify(registry).pushToUser(eq(USER_ID), argThat(f -> typeIs(f, WsFrame.TYPE_ERROR)
+            && "CHAT_ACTIVE_SESSION_EXISTS".equals(((java.util.Map<?, ?>) ((WsFrame) f).data()).get("code"))));
+        verify(chatLogService, never()).append(any(), any(), any(), any(), any());
+    }
+
+    /** 同一句含“人工”的话，在每种进行中状态下各该发给谁、提示什么。 */
+    @ParameterizedTest
+    @EnumSource(value = TicketStatus.class, names = {"RESOLVED", "CLOSED"}, mode = EnumSource.Mode.EXCLUDE)
+    void handoffKeyword_shouldOnlyTriggerWhileAiIsServing(TicketStatus status) {
+        Ticket ticket = ticketIn(status);
+        when(ticketService.findActiveBySession(SESSION_ID)).thenReturn(Optional.of(ticket));
+        when(keywordDetector.hit(anyString())).thenReturn(true);
+
+        StepVerifier.create(dispatch.onUserMessage(user, SESSION_ID, "人工客服您好")).verifyComplete();
+
+        verify(chatLogService, times(1)).append(SESSION_ID, "TK-1", TicketActorType.USER, USER_ID, "人工客服您好");
+        boolean toAgent = status == TicketStatus.PROCESSING || status == TicketStatus.ON_HOLD;
+        verify(registry, times(toAgent ? 1 : 0)).pushToAgent(eq("agent-9"), argThat(f -> typeIs(f, WsFrame.TYPE_CHAT)));
+        verify(registry, times(toAgent ? 0 : 1)).pushToUser(eq(USER_ID), argThat(f -> typeIs(f, WsFrame.TYPE_SYSTEM)));
+        verify(ticketService, times(status == TicketStatus.AI_SERVING ? 1 : 0))
+            .requestHandoff(eq(SESSION_ID), anyString(), eq(TicketActorType.USER), eq(USER_ID));
+        String notice = switch (status) {
+            case AI_SERVING -> "正在为您转接人工客服";
+            case WAITING_AGENT -> "客服正在赶来";
+            case WAITING_CONFIRM -> "确认";
+            default -> null;
+        };
+        if (notice != null) {
+            verify(registry).pushToUser(eq(USER_ID), argThat(f -> typeIs(f, WsFrame.TYPE_SYSTEM)
+                && String.valueOf(((java.util.Map<?, ?>) ((WsFrame) f).data()).get("content")).contains(notice)));
+        }
+        verify(chatTurnService, never()).stream(anyString(), anyString(), any());
+    }
+
+    private Ticket ticketIn(TicketStatus status) {
+        Ticket ticket = aiServing();
+        if (status == TicketStatus.AI_SERVING) {
+            return ticket;
+        }
+        ticket.requestHandoff("x");
+        if (status == TicketStatus.WAITING_AGENT) {
+            return ticket;
+        }
+        ticket.claim("agent-9");
+        if (status == TicketStatus.ON_HOLD) {
+            ticket.hold();
+        } else if (status == TicketStatus.WAITING_CONFIRM) {
+            ticket.markResolved("done");
+        }
+        return ticket;
     }
 
     @Test

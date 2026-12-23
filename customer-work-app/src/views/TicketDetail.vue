@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AxiosError } from 'axios'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
@@ -90,6 +91,10 @@ async function submitReopen() {
     showToast('已重新打开')
     reopenVisible.value = false
     await loadDetail()
+  } catch (error) {
+    // reopenTicket 跳过了拦截器提示，这里不接住的话用户点完没有任何反应
+    const axiosError = error as AxiosError<{ message?: string }>
+    showToast(axiosError.response?.data?.message || axiosError.message || '重新打开失败')
   } finally {
     acting.value = false
   }

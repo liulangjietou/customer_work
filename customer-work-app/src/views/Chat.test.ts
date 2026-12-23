@@ -3,10 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, FeedbackType, TicketDetail, UserQuota, WsChatDone } from '@/types/api'
+import { showToast } from 'vant'
 import ChatView from './Chat.vue'
 import { chatSocket } from '@/utils/ws'
 
 const {
+  createSessionMock,
   fetchMessagesMock,
   fetchReceiptMock,
   fetchMyQuotaMock,
@@ -17,6 +19,7 @@ const {
   submitFeedbackMock,
   wsHandlers,
 } = vi.hoisted(() => ({
+  createSessionMock: vi.fn(),
   fetchMessagesMock: vi.fn(),
   fetchReceiptMock: vi.fn(),
   fetchMyQuotaMock: vi.fn(),
@@ -31,7 +34,7 @@ const {
 vi.mock('@/api/ticket', () => ({
   closeTicket: vi.fn(),
   confirmTicket: vi.fn(),
-  createSession: vi.fn(),
+  createSession: createSessionMock,
   fetchMessages: fetchMessagesMock,
   fetchMessageReceipt: fetchReceiptMock,
   fetchTicketDetail: fetchTicketDetailMock,
@@ -127,6 +130,8 @@ const SlotStub = defineComponent({
   },
 })
 
+const ActionSheetStub = defineComponent({ name: 'VanActionSheet', emits: ['select'], template: '<div></div>' })
+
 const NavBarStub = defineComponent({
   name: 'VanNavBar',
   setup(_props, { slots }) {
@@ -146,7 +151,7 @@ const globalOptions = {
   config: { errorHandler: vi.fn() },
   stubs: {
     CsatSurveyCard: true,
-    'van-action-sheet': SlotStub,
+    'van-action-sheet': ActionSheetStub,
     'van-button': ButtonStub,
     'van-dialog': SlotStub,
     'van-field': FieldStub,
@@ -235,6 +240,8 @@ describe('Chat', () => {
   beforeEach(() => {
     localStorage.clear()
     wsHandlers.clear()
+    createSessionMock.mockReset()
+    vi.mocked(showToast).mockClear()
     fetchMessagesMock.mockReset().mockResolvedValue([botMessage])
     fetchMyQuotaMock.mockReset().mockResolvedValue(unlimitedQuota)
     fetchSessionFeedbackMock.mockReset().mockResolvedValue([])
@@ -492,6 +499,95 @@ describe('Chat', () => {
     expect(wrapper.text()).toContain('第 2 条回复')
     expect(wrapper.text()).toContain(botMessage.content)
     expect(wrapper.findAll('.row-BOT')).toHaveLength(101)
+    wrapper.unmount()
+  })
+
+  describe('补拉边界只认 HTTP 历史', () => {
+    const message = (id: number): ChatMessage => ({ ...botMessage, id, messageId: `gap-${id}`,
+      content: `第 ${id} 条回复`, createdAtMs: botMessage.createdAtMs + id })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => message(from + index))
+    /** 与服务端一致：取 beforeId 之前最新的 limit 条。 */
+    const serve = (all: ChatMessage[]) => fetchMessagesMock.mockImplementation(
+      (_session: string, params: { beforeId?: number; limit: number }) => Promise.resolve(
+        all.filter(item => !params.beforeId || item.id < params.beforeId).slice(-params.limit)))
+    const shownIds = (wrapper: Awaited<ReturnType<typeof mountReadyChat>>) =>
+      wrapper.findAll('.row-BOT').map(row => Number(/第 (\d+) 条/.exec(row.text())![1]))
+
+    it('排队提示、抢先到达的实时消息和重复提示都不会让补拉提前停止', async () => {
+      serve(range(1, 1))
+      const wrapper = await mountReadyChat()
+      const notice = { sessionId: 'session-1', ticketId: 'ticket-1', content: '客服正在赶来的路上，请稍候', ts: Date.now() }
+      wsHandlers.get('system')?.(notice)
+      wsHandlers.get('system')?.(notice)
+      serve(range(1, 121))
+      const latest = message(121)
+      wsHandlers.get('chat')?.({ id: 121, messageId: latest.messageId, ticketId: 'ticket-1', senderType: 'BOT',
+        senderId: null, content: latest.content, ts: latest.createdAtMs })
+      wsHandlers.get('open')?.({ reconnected: true })
+      await flushPromises()
+      expect(shownIds(wrapper)).toEqual(range(1, 121).map(item => item.id))
+      expect(wrapper.findAll('.row-SYSTEM')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('首次加载为空的会话，重连时也要补齐多页', async () => {
+      serve([])
+      const wrapper = await mountReadyChat()
+      serve(range(1, 120))
+      wsHandlers.get('open')?.({ reconnected: true })
+      await flushPromises()
+      expect(shownIds(wrapper)).toEqual(range(1, 120).map(item => item.id))
+      wrapper.unmount()
+    })
+  })
+
+  describe('新建会话遇到进行中的会话', () => {
+    const newSession = async (wrapper: Awaited<ReturnType<typeof mountReadyChat>>) => {
+      wrapper.findComponent(ActionSheetStub).vm.$emit('select', { name: '新建会话' })
+      await flushPromises()
+    }
+
+    it('就是当前会话时保留历史和草稿，不提示新建成功', async () => {
+      const wrapper = await mountReadyChat()
+      await wrapper.get('.message-input').setValue('没发出去的草稿')
+      createSessionMock.mockResolvedValueOnce({ sessionId: 'session-1', ticketId: 'ticket-1', conflict: true })
+      await newSession(wrapper)
+      expect(createSessionMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.text()).toContain(botMessage.content)
+      expect((wrapper.get('.message-input').element as HTMLInputElement).value).toBe('没发出去的草稿')
+      expect(showToast).not.toHaveBeenCalledWith('已新建会话')
+      wrapper.unmount()
+    })
+
+    it('是另一个会话时带着草稿过去并加载那边的历史', async () => {
+      const wrapper = await mountReadyChat()
+      await wrapper.get('.message-input').setValue('没发出去的草稿')
+      createSessionMock.mockResolvedValueOnce({ sessionId: 'session-2', ticketId: 'ticket-2', conflict: true })
+      fetchMessagesMock.mockResolvedValue([{ ...botMessage, id: 9, messageId: 'other', sessionId: 'session-2', content: '另一会话的记录' }])
+      await newSession(wrapper)
+      expect(wrapper.text()).toContain('另一会话的记录')
+      expect(wrapper.text()).not.toContain(botMessage.content)
+      expect((wrapper.get('.message-input').element as HTMLInputElement).value).toBe('没发出去的草稿')
+      expect(showToast).not.toHaveBeenCalledWith('已新建会话')
+      wrapper.unmount()
+    })
+
+    it('确实新建时才提示成功', async () => {
+      const wrapper = await mountReadyChat()
+      createSessionMock.mockResolvedValueOnce({ sessionId: 'session-3', ticketId: 'ticket-3', conflict: false })
+      await newSession(wrapper)
+      expect(showToast).toHaveBeenCalledWith('已新建会话')
+      expect(wrapper.text()).not.toContain(botMessage.content)
+      wrapper.unmount()
+    })
+  })
+
+  it('服务端提示实时推送有缺口时按已保存记录核对', async () => {
+    const wrapper = await mountReadyChat()
+    fetchMessagesMock.mockResolvedValue([botMessage, { ...botMessage, id: 2, messageId: 'missed', content: '漏掉的回复' }])
+    wsHandlers.get('resync')?.({})
+    await flushPromises()
+    expect(wrapper.text()).toContain('漏掉的回复')
     wrapper.unmount()
   })
 

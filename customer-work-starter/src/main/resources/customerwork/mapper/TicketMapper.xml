@@ -75,6 +75,10 @@
         LIMIT 1
     </select>
 
+    <select id="lockUser" resultType="java.lang.String">
+        SELECT id FROM cw_user WHERE id = #{userId} FOR UPDATE
+    </select>
+
     <!-- 条件抢单：'WAITING_AGENT'/'PROCESSING' 对应 TicketStatus.WAITING_AGENT/PROCESSING 枚举名。 -->
     <update id="claimAtomically">
         UPDATE cw_ticket

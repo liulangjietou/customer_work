@@ -237,4 +237,45 @@ class TicketServiceTest {
         assertEquals(1, reopened.getReopenCount());
         assertEquals(t.getId(), svc.findActiveByUser("u1").orElseThrow().getId());
     }
+
+    /** 两端同时开启：只有一端成功，另一端拿到的是同一张工单。 */
+    @Test
+    void openForUser_shouldKeepOneActiveSessionUnderConcurrency() throws Exception {
+        TicketService svc = service();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            java.util.List<java.util.concurrent.Callable<SessionOpening>> calls = new java.util.ArrayList<>();
+            for (int i = 0; i < 32; i++) {
+                String session = "uU1:conv-" + i;
+                calls.add(() -> svc.openForUser(session, "U1", TicketCategory.CONSULT));
+            }
+            java.util.List<SessionOpening> results = new java.util.ArrayList<>();
+            for (java.util.concurrent.Future<SessionOpening> future : pool.invokeAll(calls)) {
+                results.add(future.get());
+            }
+            assertEquals(1, results.stream().filter(result -> !result.occupied()).count());
+            assertEquals(1, results.stream().map(result -> result.ticket().getId()).distinct().count());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void reopenForUser_shouldRefuseWhileAnotherSessionIsActiveAndBeIdempotent() {
+        TicketService svc = service();
+        Ticket old = svc.openForUser("s-old", "U1", TicketCategory.CONSULT).ticket();
+        svc.close(old.getId(), null, TicketActorType.USER, "U1");
+        Ticket current = svc.openForUser("s-new", "U1", TicketCategory.CONSULT).ticket();
+
+        SessionOpening refused = svc.reopenForUser(old.getId(), "U1", "重开");
+        assertTrue(refused.occupied());
+        assertEquals(current.getId(), refused.ticket().getId());
+        assertEquals(TicketStatus.CLOSED, svc.find(old.getId()).orElseThrow().getStatus());
+
+        svc.close(current.getId(), null, TicketActorType.USER, "U1");
+        assertFalse(svc.reopenForUser(old.getId(), "U1", "重开").occupied());
+        int events = svc.findEvents(old.getId()).size();
+        assertFalse(svc.reopenForUser(old.getId(), "U1", "重开").occupied(), "重复点击不算冲突");
+        assertEquals(events, svc.findEvents(old.getId()).size(), "也不重复记录事件");
+    }
 }

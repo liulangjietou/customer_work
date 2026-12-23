@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.data.ticket;
 
+import java.util.function.Supplier;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.richard.fyoung.customerwork.core.common.PageResult;
@@ -106,6 +107,16 @@ public class MybatisTicketStore implements TicketStore {
                 "TICKET-STORE-FINDACTIVEUSER-FAIL", userId, e);
             throw new IllegalStateException("failed to find active ticket by user: " + userId, e);
         }
+    }
+
+    /** 锁住该用户的账户行直到事务结束，跨副本生效。账户由外部系统维护、本库没有这一行时无法互斥，留下错误日志。 */
+    @Override
+    public <T> T withUserSessionLock(String userId, Supplier<T> action) {
+        if (ticketMapper.lockUser(userId) == null) {
+            log.error("user row missing, concurrent session opening is not guarded, code={}, user={}",
+                "TICKET-USER-LOCK-MISSING", userId);
+        }
+        return action.get();
     }
 
     @Override

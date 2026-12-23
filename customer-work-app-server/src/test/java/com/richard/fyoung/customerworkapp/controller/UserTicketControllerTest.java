@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerworkapp.controller;
 
+import com.richard.fyoung.customerwork.data.ticket.SessionOpening;
 import com.richard.fyoung.customerwork.data.chatlog.ChatLogService;
 import com.richard.fyoung.customerwork.data.chatlog.ChatMessage;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
@@ -136,8 +137,8 @@ class UserTicketControllerTest {
     @Test
     void createSession_shouldReturnSessionAndTicketId() {
         Ticket created = ownedTicket();
-        when(ticketService.createForSession(anyString(), eq(USER_ID), isNull(), eq(TicketCategory.CONSULT)))
-            .thenReturn(created);
+        when(ticketService.openForUser(anyString(), eq(USER_ID), eq(TicketCategory.CONSULT)))
+            .thenReturn(new SessionOpening(created, false));
 
         webTestClient.post().uri("/api/customer/user/sessions")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -152,7 +153,8 @@ class UserTicketControllerTest {
     @Test
     void createSession_whenActiveSessionExists_shouldReturn409WithSessionInfo() {
         Ticket active = ownedTicket(); // sessionId=uU1:conv-1, status=AI_SERVING
-        when(ticketService.findActiveByUser(USER_ID)).thenReturn(Optional.of(active));
+        when(ticketService.openForUser(anyString(), eq(USER_ID), eq(TicketCategory.CONSULT)))
+            .thenReturn(new SessionOpening(active, true));
 
         webTestClient.post().uri("/api/customer/user/sessions")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -169,8 +171,8 @@ class UserTicketControllerTest {
     void reopen_whenNoOtherActiveSession_shouldSucceed() {
         Ticket owned = ownedTicket(); // TK-1，closed 状态由 service 内部校验，这里只关心 controller 层前置校验
         when(ticketService.find("TK-1")).thenReturn(Optional.of(owned));
-        when(ticketService.findActiveByUser(USER_ID)).thenReturn(Optional.empty());
-        when(ticketService.reopenToAi(eq("TK-1"), any(), eq(TicketActorType.USER), eq(USER_ID))).thenReturn(owned);
+        when(ticketService.reopenForUser(eq("TK-1"), eq(USER_ID), any()))
+            .thenReturn(new SessionOpening(owned, false));
 
         webTestClient.post().uri("/api/customer/user/tickets/TK-1/reopen")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -185,7 +187,8 @@ class UserTicketControllerTest {
         Ticket toReopen = ownedTicket();
         Ticket active = Ticket.create("TK-2", "uU1:conv-2", USER_ID, "标题2", TicketCategory.CONSULT);
         when(ticketService.find("TK-1")).thenReturn(Optional.of(toReopen));
-        when(ticketService.findActiveByUser(USER_ID)).thenReturn(Optional.of(active));
+        when(ticketService.reopenForUser(eq("TK-1"), eq(USER_ID), any()))
+            .thenReturn(new SessionOpening(active, true));
 
         webTestClient.post().uri("/api/customer/user/tickets/TK-1/reopen")
             .header(HttpHeaders.AUTHORIZATION, bearer())
@@ -196,21 +199,6 @@ class UserTicketControllerTest {
             .jsonPath("$.ticketId").isEqualTo("TK-2")
             .jsonPath("$.sessionId").isEqualTo("uU1:conv-2")
             .jsonPath("$.status").isEqualTo("AI_SERVING");
-    }
-
-    @Test
-    void reopen_whenActiveSessionIsSameTicket_shouldSucceed() {
-        // findActiveByUser 命中的正是自己（边界防御：即便出现该状态，也不应误判为"另一张活跃会话"而拒绝）
-        Ticket owned = ownedTicket();
-        when(ticketService.find("TK-1")).thenReturn(Optional.of(owned));
-        when(ticketService.findActiveByUser(USER_ID)).thenReturn(Optional.of(owned));
-        when(ticketService.reopenToAi(eq("TK-1"), any(), eq(TicketActorType.USER), eq(USER_ID))).thenReturn(owned);
-
-        webTestClient.post().uri("/api/customer/user/tickets/TK-1/reopen")
-            .header(HttpHeaders.AUTHORIZATION, bearer())
-            .exchange()
-            .expectStatus().isOk()
-            .expectBody().jsonPath("$.id").isEqualTo("TK-1");
     }
 
     @Test

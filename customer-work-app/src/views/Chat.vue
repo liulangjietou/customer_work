@@ -148,6 +148,11 @@ const historyLoading = ref(false)
 const historyError = ref('')
 let historyRequestVersion = 0
 /**
+ * HTTP 历史已经连续补到哪一条；null 表示本会话还没加载过。
+ * 实时帧、回执和临时提示都不能推进它：它们可能先于断线期间漏掉的消息到达，按它们算边界会留下补不回来的缺口。
+ */
+let historySyncedId: number | null = null
+/**
  * 优先按服务端会话和请求归属校验，旧服务端增量则仅能沿用当前发起会话过滤。
  */
 const streamingSessionId = ref<string | null>(null)
@@ -280,12 +285,12 @@ async function loadHistory() {
   const targetSession = sessionId.value
   const identity = auth.token
   const requestVersion = ++historyRequestVersion
-  const latestKnownId = messages.value.reduce((latest, message) => Math.max(latest, message.id), 0)
+  const syncedId = historySyncedId
   let page = await fetchMessages(targetSession, { limit: HISTORY_PAGE_SIZE })
   const collected = [...page]
   let oldestId = Math.min(...page.map(message => message.id))
-  // 重连先补到已知消息的边界，再一次性合并；中途失败保留当前已展示的记录。
-  while (latestKnownId > 0 && page.length === HISTORY_PAGE_SIZE && oldestId > latestKnownId) {
+  // 重连先补到上次同步的边界，再一次性合并；中途失败保留当前已展示的记录。
+  while (syncedId !== null && page.length === HISTORY_PAGE_SIZE && oldestId > syncedId) {
     if (disposed || targetSession !== sessionId.value || identity !== auth.token || requestVersion !== historyRequestVersion) return
     page = await fetchMessages(targetSession, { beforeId: oldestId, limit: HISTORY_PAGE_SIZE })
     const nextOldest = Math.min(...page.map(message => message.id))
@@ -294,7 +299,8 @@ async function loadHistory() {
     oldestId = nextOldest
   }
   if (disposed || targetSession !== sessionId.value || identity !== auth.token || requestVersion !== historyRequestVersion) return
-  if (latestKnownId === 0 || page.length < HISTORY_PAGE_SIZE) hasOlderMessages.value = page.length === HISTORY_PAGE_SIZE
+  if (syncedId === null || page.length < HISTORY_PAGE_SIZE) hasOlderMessages.value = page.length === HISTORY_PAGE_SIZE
+  historySyncedId = collected.reduce((latest, message) => Math.max(latest, message.id), syncedId ?? 0)
   messages.value = delivery.mergeHistory(collected)
   await loadFeedback()
   await scrollToBottom()
@@ -376,7 +382,7 @@ function cacheSession(newSessionId: string, newTicketId: string) {
   localStorage.setItem(ticketStorageKey.value, newTicketId)
 }
 
-/** 切换会话前的公共收尾：清掉上一个会话遗留的流式增量状态与未发送的附件 chips，避免串到新会话里。 */
+/** 切换会话前的公共收尾：清掉上一个会话遗留的流式增量状态与历史进度。 */
 function resetStreamingState() {
   streamingThinking.value = ''
   streamingContent.value = ''
@@ -386,20 +392,34 @@ function resetStreamingState() {
   hasOlderMessages.value = false
   historyError.value = ''
   historyRequestVersion++
-  attachments.value = []
+  historySyncedId = null
 }
 
-async function openNewSession() {
+/**
+ * 新建会话；用户已有进行中的会话时改为进入那一个。
+ *
+ * @returns true 表示确实新建了会话
+ */
+async function openNewSession(): Promise<boolean> {
   const identity = auth.token
   const result = await createSession()
-  if (disposed || identity !== auth.token) return
+  if (disposed || identity !== auth.token) return false
+  if (result.conflict && result.sessionId === sessionId.value) {
+    // 正在看的就是进行中的会话：历史、草稿和附件都不动
+    await refreshTicket()
+    return false
+  }
   resetStreamingState()
+  // 新会话不带走旧附件；进入另一个进行中的会话时，原会话已不能发送，草稿和附件留给用户继续用
+  if (!result.conflict) attachments.value = []
   sessionId.value = result.sessionId
   ticketId.value = result.ticketId
   cacheSession(result.sessionId, result.ticketId)
   messages.value = []
   feedbackByMessage.value = {}
   await refreshTicket()
+  if (result.conflict) await loadHistory()
+  return !result.conflict
 }
 
 /** 从消息列表点进某条会话：按 ticketId 精确加载，不依赖/不受本地缓存的"当前会话"影响。 */
@@ -408,6 +428,7 @@ async function loadTicketFromRoute(id: string) {
   const detail = await fetchTicketDetail(id)
   if (disposed || identity !== auth.token) return
   resetStreamingState()
+  attachments.value = []
   ticket.value = detail.ticket
   ticketId.value = detail.ticket.id
   sessionId.value = detail.ticket.sessionId
@@ -658,9 +679,10 @@ function onWsSystem(data: unknown) {
   if (payload.ticketId && ticketId.value && payload.ticketId !== ticketId.value) {
     return
   }
-  messages.value.push({
-    id: Date.now(),
-    messageId: `system-${payload.ts}`,
+  // 临时提示没有数据库编号，记 0；同一提示重复送达时按标识合并
+  upsertIncomingMessage({
+    id: 0,
+    messageId: `system-${payload.ts}-${payload.content}`,
     sessionId: payload.sessionId ?? sessionId.value,
     ticketId: payload.ticketId ?? ticketId.value ?? '',
     senderType: 'SYSTEM',
@@ -882,8 +904,13 @@ async function onSelectSessionAction(action: { name: string }) {
 
 async function onNewSession() {
   // WS 连接按用户维度建立，切换会话无需重连
-  await openNewSession()
-  showToast('已新建会话')
+  const previousSession = sessionId.value
+  try {
+    if (await openNewSession()) showToast('已新建会话')
+  } catch {
+    // 请求失败已由拦截器提示；会话已切换但内容没加载全时，留下可重试的入口
+    if (previousSession !== sessionId.value) synchronizationError.value = '部分会话记录或工单状态尚未同步，请重试核对。'
+  }
 }
 
 async function afterSessionClosed() {

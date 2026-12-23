@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerworkapp.controller;
 
+import com.richard.fyoung.customerwork.data.ticket.SessionOpening;
 import com.richard.fyoung.customerworkapp.web.HttpErrors;
 import com.richard.fyoung.customerwork.safety.security.UserPrincipals;
 import com.richard.fyoung.customerwork.data.chatlog.ChatLogService;
@@ -36,7 +37,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 
@@ -93,17 +93,16 @@ public class UserTicketController {
     public Mono<ResponseEntity<Map<String, Object>>> createSession(ServerWebExchange exchange) {
         UserPrincipal user = UserPrincipals.require(exchange);
         return blocking(() -> {
-            // 用户级唯一活跃会话：命中进行中工单则拒绝新建，回传现有会话信息供前端跳转
-            Optional<Ticket> active = ticketService.findActiveByUser(user.userId());
-            if (active.isPresent()) {
-                return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(activeSessionBody(active.get(), CREATE_ACTIVE_SESSION_EXISTS_MSG));
-            }
             String sessionId = SESSION_PREFIX + user.userId() + SESSION_DELIMITER + "conv-" + UUID.randomUUID();
-            Ticket ticket = ticketService.createForSession(sessionId, user.userId(), null, TicketCategory.CONSULT);
+            SessionOpening opening = ticketService.openForUser(sessionId, user.userId(), TicketCategory.CONSULT);
+            if (opening.occupied()) {
+                // 回传现有会话信息供前端跳转
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(activeSessionBody(opening.ticket(), CREATE_ACTIVE_SESSION_EXISTS_MSG));
+            }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("sessionId", sessionId);
-            body.put("ticketId", ticket.getId());
+            body.put("ticketId", opening.ticket().getId());
             return ResponseEntity.ok(body);
         });
     }
@@ -211,17 +210,14 @@ public class UserTicketController {
                                @RequestBody(required = false) ReasonRequest request) {
         UserPrincipal user = UserPrincipals.require(exchange);
         return blocking(() -> {
-            Ticket ticket = ownedTicket(id, user);
-            // 用户级唯一活跃会话不变式：reopen 本质是"新开一张活跃工单"，需与 createSession 同样的前置校验，
-            // 否则用户已有活跃工单 B 时仍可 reopen 历史工单 A，造成一个用户两张活跃工单
-            Optional<Ticket> active = ticketService.findActiveByUser(user.userId());
-            if (active.isPresent() && !active.get().getId().equals(ticket.getId())) {
-                return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .<Object>body(activeSessionBody(active.get(), REOPEN_ACTIVE_SESSION_EXISTS_MSG));
-            }
+            ownedTicket(id, user);
             // 用户端"重新开始对话"回到 AI 自助而非人工排队（reopen 直达人工的语义保留给坐席/管理链路）
-            Ticket reopened = ticketService.reopenToAi(id, reasonOf(request), TicketActorType.USER, user.userId());
-            return ResponseEntity.<Object>ok(reopened);
+            SessionOpening opening = ticketService.reopenForUser(id, user.userId(), reasonOf(request));
+            if (opening.occupied()) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .<Object>body(activeSessionBody(opening.ticket(), REOPEN_ACTIVE_SESSION_EXISTS_MSG));
+            }
+            return ResponseEntity.<Object>ok(opening.ticket());
         });
     }
 

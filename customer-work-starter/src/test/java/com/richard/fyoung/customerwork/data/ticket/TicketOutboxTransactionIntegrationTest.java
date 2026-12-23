@@ -27,12 +27,20 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** 门控测试：工单、审计事件和 Outbox 必须同成同败。 */
@@ -124,6 +132,78 @@ class TicketOutboxTransactionIntegrationTest {
             assertNull(TenantContext.get());
         } finally {
             dropDatabase(database);
+        }
+    }
+
+    /**
+     * 两个副本各用自己的连接同时为同一用户新建会话。A 建完但还没提交时 B 才开始：
+     * 没有用户行锁的话，B 看不到 A 未提交的工单，会再建一张。
+     */
+    @Test
+    void sameUserOpeningFromTwoConnections_shouldYieldOneTicket() throws Exception {
+        assumeTrue(reachable(), "MySQL 不可达，跳过会话唯一性门控测试");
+        String database = "cw_session_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        assumeTrue(createDatabase(database), "MySQL 测试账号无建库权限，跳过");
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (HikariDataSource first = dataSource(database); HikariDataSource second = dataSource(database)) {
+            CustomerWorkProperties properties = new CustomerWorkProperties();
+            properties.getSession().getMysql().setDatabase(database);
+            properties.getSession().getMysql().setMigrationEnabled(true);
+            properties.getTenant().setEnabled(true);
+            new CustomerWorkSchemaMigrator(first, properties).afterPropertiesSet();
+            try (Connection connection = first.getConnection(); Statement statement = connection.createStatement()) {
+                statement.executeUpdate("INSERT INTO cw_user (tenant_id, id, username, password_hash, created_at_ms) "
+                    + "VALUES ('tenant-a', 'U-1', 'u1', 'x', 1)");
+            }
+            CountDownLatch created = new CountDownLatch(1);
+            CountDownLatch commit = new CountDownLatch(1);
+            TicketService serviceA = tenantService(first, properties, (ticket, event) -> {
+                created.countDown();
+                await(commit);
+            });
+            TicketService serviceB = tenantService(second, properties, (ticket, event) -> { });
+
+            Future<SessionOpening> a = pool.submit(() -> TenantContext.callWith("tenant-a",
+                () -> serviceA.openForUser("uU-1:conv-a", "U-1", TicketCategory.CONSULT)));
+            await(created);
+            Future<SessionOpening> b = pool.submit(() -> TenantContext.callWith("tenant-a",
+                () -> serviceB.openForUser("uU-1:conv-b", "U-1", TicketCategory.CONSULT)));
+            assertThrows(TimeoutException.class, () -> b.get(500, TimeUnit.MILLISECONDS), "A 提交前 B 必须等待");
+            commit.countDown();
+
+            SessionOpening opened = a.get(10, TimeUnit.SECONDS);
+            SessionOpening refused = b.get(10, TimeUnit.SECONDS);
+            assertFalse(opened.occupied());
+            assertTrue(refused.occupied());
+            assertEquals(opened.ticket().getId(), refused.ticket().getId());
+            assertEquals(1, count(first, "cw_ticket"));
+        } finally {
+            pool.shutdownNow();
+            dropDatabase(database);
+        }
+    }
+
+    private TicketService tenantService(HikariDataSource dataSource, CustomerWorkProperties properties,
+                                        TicketEventPublisher publisher) throws Exception {
+        SqlSessionTemplate template = new SqlSessionTemplate(
+            new CustomerWorkPersistenceConfig().customerWorkSqlSessionFactory(dataSource, properties));
+        // 没有 XML 的 Mapper 线上由扫描注册，这里补上
+        template.getConfiguration().addMapper(
+            com.richard.fyoung.customerwork.data.ticket.mapper.TicketEventMapper.class);
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        return new TicketService(new MybatisTicketStore(
+            template.getMapper(com.richard.fyoung.customerwork.data.ticket.mapper.TicketMapper.class),
+            template.getMapper(com.richard.fyoung.customerwork.data.ticket.mapper.TicketEventMapper.class)),
+            publisher, action -> transaction.execute(status -> action.get()));
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
         }
     }
 
