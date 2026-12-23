@@ -8,12 +8,13 @@ function outcomeSummary(empty: boolean) {
   return { tenantId: 'default', agentCode: null, fromMs: time - 86400000, toMs: time, generatedAtMs: time,
     dataSource: 'acceptance-fixture', totalSessions: empty ? 0 : 1, successfulSessions: empty ? 0 : 1,
     successfulSessionRate: empty ? 0 : 1, autoResolvedProxySessions: empty ? 0 : 1,
-    autoResolvedProxyRate: empty ? 0 : 1, handoffSessions: 0, handoffRate: 0, totalCalls: empty ? 0 : 1,
+    autoResolvedProxyRate: empty ? 0 : 1, handoffSessions: 0, handoffRate: 0, confirmRequestedSessions: 0, userConfirmedSessions: 0, userConfirmedRate: null,
+    askedQuestions: empty ? 0 : 4, repeatedQuestions: empty ? 0 : 1, repeatedQuestionRate: empty ? null : 0.25, totalCalls: empty ? 0 : 1,
     totalTokens: empty ? 0 : 120, tokenAvailability: availability, csatInvitedSessions: 0, csatRespondedSessions: 0,
-    csatResponseRate: 0, averageCsat: null, csatSatisfiedRate: null, totalCost: empty ? 0 : 0.012,
+    csatResponseRate: 0, csatUnansweredRate: null, averageCsat: null, csatSatisfiedRate: null, totalCost: empty ? 0 : 0.012,
     costCurrency: 'CNY', costPerAutoResolvedSession: empty ? null : 0.012, costAvailability: availability,
     costPerAutoResolvedAvailability: availability,
-    definitions: { observedSession: '发生过调用的会话', successfulSession: '调用成功', autoResolvedProxy: '调用成功且未转人工的代理指标', handoffSession: '有转人工事实', csat: '满意度事实', token: '模型上报', cost: '已结算成本' } }
+    definitions: { observedSession: '发生过调用的会话', successfulSession: '调用成功', autoResolvedProxy: '调用成功且未转人工的代理指标', handoffSession: '有转人工事实', userConfirmed: '用户本人确认', repeatQuestion: '同一用户同一问题', csat: '满意度事实', token: '模型上报', cost: '已结算成本' } }
 }
 const cases = [
   { path: '/ops/csat', permission: 'csat:view', primary: '/ops/csat/list', marker: 'csat-acceptance-session', search: '查询', empty: '该窗口内还没有用户评价（会话结束时会自动发出邀请）',

@@ -36,6 +36,10 @@ public class ApprovalRequest {
     private volatile ExecutionStatus executionStatus = ExecutionStatus.NOT_APPLICABLE;
     private volatile String executionFailureReason;
     private volatile int executionAttempts;
+    /** 款项付出的登记人；自动执行时为 {@link PendingApprovalService#SYSTEM_OPERATOR}。 */
+    private volatile String executedBy;
+    private volatile long executedAtMs;
+    private volatile WriteBackStatus writeBackStatus = WriteBackStatus.NONE;
 
     public ApprovalRequest(String id, ApprovalType type, String sessionId,
                            String orderId, String amount, String reason, long createdAtMs) {
@@ -90,6 +94,19 @@ public class ApprovalRequest {
         this.executionFailureReason = null;
     }
 
+    /** 登记款项已付出；有关联售后工单时同时标记为待同步，两者不可分开。 */
+    void markExecuted(String operator, long whenMs) {
+        markExecuted();
+        this.executedBy = operator;
+        this.executedAtMs = whenMs;
+        this.writeBackStatus = refundNo == null ? WriteBackStatus.NONE : WriteBackStatus.PENDING;
+    }
+
+    /** 业务单据已同步。 */
+    void markWriteBackSynced() {
+        this.writeBackStatus = WriteBackStatus.SYNCED;
+    }
+
     /** 下游执行失败：记录失败原因，供巡检重试与告警。 */
     public void markExecutionFailed(String reason) {
         if (this.executionStatus != ExecutionStatus.EXECUTING) {
@@ -112,7 +129,8 @@ public class ApprovalRequest {
                                        String amount, String reason, long createdAtMs,
                                        ApprovalStatus status, String operator, String decisionNote, long decidedAtMs,
                                        ExecutionStatus executionStatus, String executionFailureReason,
-                                       int executionAttempts, String refundNo) {
+                                       int executionAttempts, String refundNo, String executedBy,
+                                       long executedAtMs, WriteBackStatus writeBackStatus) {
         ApprovalRequest req = new ApprovalRequest(
             id, type, sessionId, orderId, amount, reason, createdAtMs, refundNo);
         req.status = status;
@@ -122,6 +140,9 @@ public class ApprovalRequest {
         req.executionStatus = executionStatus;
         req.executionFailureReason = executionFailureReason;
         req.executionAttempts = executionAttempts;
+        req.executedBy = executedBy;
+        req.executedAtMs = executedAtMs;
+        req.writeBackStatus = writeBackStatus;
         return req;
     }
 }

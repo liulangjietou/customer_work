@@ -138,8 +138,8 @@ class PendingApprovalServiceTest {
         assertEquals(1, store.recoverStuckExecutions(101L));
         assertTrue(store.claimExecution(req.getId(), 3, 200L, "worker-2"));
 
-        assertFalse(store.completeExecution(req.getId(), "worker-1", true, null));
-        assertTrue(store.completeExecution(req.getId(), "worker-2", true, null));
+        assertFalse(store.completeExecution(req.getId(), "worker-1", "tester", true, null));
+        assertTrue(store.completeExecution(req.getId(), "worker-2", "tester", true, null));
         assertEquals(ExecutionStatus.EXECUTED, store.find(req.getId()).orElseThrow().getExecutionStatus());
     }
 

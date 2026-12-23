@@ -7,6 +7,7 @@ import com.richard.fyoung.customerwork.capability.approval.ExecutionStatus;
 import com.richard.fyoung.customerwork.capability.approval.ApprovalRequest;
 import com.richard.fyoung.customerwork.capability.approval.ApprovalStatus;
 import com.richard.fyoung.customerwork.capability.approval.PendingApprovalService;
+import com.richard.fyoung.customerwork.capability.approval.WriteBackStatus;
 import com.richard.fyoung.customerwork.core.common.PageResult;
 import com.richard.fyoung.customerwork.observability.AuditSink;
 import com.richard.fyoung.customerwork.safety.security.AgentAccessCredential.AgentIdentity;
@@ -56,6 +57,8 @@ public class AgentAfterSalesController {
     private static final Logger log = LoggerFactory.getLogger(AgentAfterSalesController.class);
     private static final String ERROR_REQUEST = "AGENT-AFTERSALES-REQUEST-FAIL";
     private static final String AUDIT_TYPE = "after-sales-decision";
+    /** 审批列表的附加筛选值：款项已付出、售后工单尚未同步。 */
+    private static final String WRITE_BACK_PENDING = "WRITE_BACK_PENDING";
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_NOTE_LENGTH = 500;
     private static final int MAX_INVOICE_NO_LENGTH = 64;
@@ -89,12 +92,12 @@ public class AgentAfterSalesController {
     public record ApprovalVO(String id, String refundNo, String sessionId, String orderId, String amount,
                              String reason, ApprovalStatus status, String operator, String decisionNote,
                              long createdAtMs, long decidedAtMs, ExecutionStatus executionStatus,
-                             String executionFailureReason, int executionAttempts) {
+                             String executionFailureReason, int executionAttempts, WriteBackStatus writeBackStatus) {
 
         static ApprovalVO of(ApprovalRequest r) {
             return new ApprovalVO(r.getId(), r.getRefundNo(), r.getSessionId(), r.getOrderId(), r.getAmount(),
                 r.getReason(), r.getStatus(), r.getOperator(), r.getDecisionNote(), r.getCreatedAtMs(),
-                r.getDecidedAtMs(), r.getExecutionStatus(), r.getExecutionFailureReason(), r.getExecutionAttempts());
+                r.getDecidedAtMs(), r.getExecutionStatus(), r.getExecutionFailureReason(), r.getExecutionAttempts(), r.getWriteBackStatus());
         }
     }
 
@@ -128,13 +131,18 @@ public class AgentAfterSalesController {
         return desk(exchange, agent -> deskService.summary());
     }
 
-    @Operation(summary = "退款审批分页")
+    @Operation(summary = "退款审批分页",
+        description = "status 除审批状态外，还可传 WRITE_BACK_PENDING 查询款项已付出、售后工单尚未同步的单据")
     @GetMapping("/approvals")
     public Mono<PageResult<ApprovalVO>> approvals(@RequestParam(required = false) String status,
                                                   @RequestParam(required = false) String orderId,
                                                   @RequestParam(defaultValue = "1") int page,
                                                   @RequestParam(defaultValue = "20") int size,
                                                   ServerWebExchange exchange) {
+        if (WRITE_BACK_PENDING.equals(status)) {
+            return blocking(exchange, agent -> map(approvalService.pageWriteBackPending(
+                trimToNull(orderId), pageNum(page), pageSize(size)), ApprovalVO::of));
+        }
         return blocking(exchange, agent -> map(approvalService.page(
             parseApprovalStatus(status), trimToNull(orderId), pageNum(page), pageSize(size)), ApprovalVO::of));
     }
@@ -162,6 +170,14 @@ public class AgentAfterSalesController {
     public Mono<ApprovalVO> confirmExecution(@PathVariable String id, ServerWebExchange exchange) {
         return blocking(exchange, agent -> audited(agent, "approval-confirm-execution", id, null,
             ApprovalVO.of(approvalService.confirmExecution(id, agent))));
+    }
+
+    @Operation(summary = "重新同步售后工单",
+        description = "只把已付出的结果写回售后工单，不会再次付款；工单状态与付款结果对不上时返回 409，需人工核对")
+    @PostMapping("/approvals/{id}/sync")
+    public Mono<ApprovalVO> syncWriteBack(@PathVariable String id, ServerWebExchange exchange) {
+        return blocking(exchange, agent -> audited(agent, "approval-sync", id, null,
+            ApprovalVO.of(approvalService.syncWriteBack(id))));
     }
 
     @Operation(summary = "售后申请分页", description = "退款 / 退货 / 换货")

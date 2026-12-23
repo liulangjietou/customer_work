@@ -50,11 +50,22 @@ docker build -f Dockerfile.web --build-arg APP=customer-work-app -t customer-wor
 | 租户与主体配额 | 同上，token 额度被放大 N 倍 | 同上（与限流共用计数器） |
 | 定时巡检 | 每个副本各跑一遍，超时告警与自动流转重复执行 | `customer-work.distributed.scheduler-lease-enabled=true` |
 | 会话串行锁 | 同一会话的并发请求落到不同副本，对话历史交叉覆盖 | `customer-work.distributed.session-lock-mode=redis` |
+| 实时消息 | 坐席与用户连在不同副本时，回复、工单变更和待办提醒都送不到 | `customer-work.distributed.ws-downstream-mode=redis` |
+
+Redis 短暂不可用时实时消息会中断，恢复后服务端通知客户端按已保存的记录补拉，不需要用户刷新页面。
+`customerwork_ws_broadcast_subscribed` 为 0 表示该副本收不到其他副本的消息。
 
 环境变量名要把配置项里的连字符也写成下划线（`counter-mode` → `COUNTER_MODE`）。写成 `COUNTERMODE` 不会报错，
 只会静默沿用默认值；`ProductionReadinessValidatorTest` 会核对清单里的变量名与启动检查所需的配置是否齐全。
 
 会话锁切到 Redis 后，网关不再需要按会话做 sticky 路由——这正是能水平扩缩容的前提。
+
+## 运行时配置的发布地址
+
+后台按租户发布到 `<dataId>-tenant-<租户码>`，客服端只订阅自己租户的那一个键。清单示例服务于 `default` 租户，
+因此 `NACOS_TENANT_CODE` 与 `ADMIN_RUNTIME_PUBLISH_ACK_IDENTITIES` 里的租户都是 `default`，两处必须一起改；
+namespace 与 group 也要两端相同。不一致时没有任何报错，只会看到发布任务一直停在部分确认。
+`RuntimePublishManifestContractTest` 会按清单核对两端地址。
 
 ## 依赖的外部服务
 

@@ -51,7 +51,7 @@ public class OrderTools {
         return backend.queryLogistics(orderId);
     }
 
-    @Tool(description = "修改订单的收货地址（售中）。用户在发货前要求改地址时调用。")
+    @Tool(description = "修改订单的收货地址（售中）。仅未发货的订单可改；已发货的会被拒绝，需引导用户联系承运方或转人工。")
     public Mono<String> modifyAddress(
             @ToolParam(name = "orderId", description = "订单号")
             String orderId,

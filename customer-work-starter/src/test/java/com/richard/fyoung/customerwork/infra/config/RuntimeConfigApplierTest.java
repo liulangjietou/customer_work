@@ -1,5 +1,8 @@
 package com.richard.fyoung.customerwork.infra.config;
 
+import com.richard.fyoung.customerwork.capability.prompt.PromptVersion;
+import com.richard.fyoung.customerwork.capability.eval.EvalVersionBinding;
+import com.richard.fyoung.customerwork.capability.eval.EvalType;
 import com.richard.fyoung.customerwork.core.service.CustomerServiceService;
 import com.richard.fyoung.customerwork.core.agent.RuntimeAgentAccessState;
 import com.richard.fyoung.customerwork.core.model.experiment.OnlineExperimentRoutingModel;
@@ -301,6 +304,7 @@ class RuntimeConfigApplierTest {
             rule(21L, "DEFAULT", 1L, 100, new CustomerWorkRuntimeConfig.RoutingCondition()),
             rule(22L, "FALLBACK", 3L, 1000, new CustomerWorkRuntimeConfig.RoutingCondition())));
         dto.setRoutingPolicy(policy);
+        String rawBaseUrl = dto.getModel().getBaseUrl();
 
         boolean applied = applier.apply(dto, "primary", "fallback",
             Map.of(1L, "key-1", 2L, "key-2", 3L, "key-3"));
@@ -309,6 +313,40 @@ class RuntimeConfigApplierTest {
         PolicyRoutingModel routed = (PolicyRoutingModel) mutableModel.current();
         assertEquals(2L, routed.selectDeployment(
             new ModelRouteHint(7L, "web", 50, false, false, "LOW")));
+
+        // 按这份配置做的评测，必须能放行同一份候选；路由规则一改就不再适用
+        dto.getModel().setBaseUrl(rawBaseUrl);
+        assertTrue(runningVersions(properties, dto).matchesCandidate(EvalVersionBinding.fromRuntimeConfig(dto)));
+        policy.getRules().get(0).setPriority(11);
+        assertFalse(runningVersions(properties, dto).matchesCandidate(EvalVersionBinding.fromRuntimeConfig(dto)));
+    }
+
+    /** maxIters 与 MCP transport 留空时运行侧会补默认值，不能因此被当成另一个版本。 */
+    @Test
+    void omittedValues_shouldStillMatchThePublishedCandidate() {
+        CustomerWorkProperties properties = new CustomerWorkProperties();
+        ModelConfig modelConfig = mock(ModelConfig.class);
+        when(modelConfig.buildChain(any(), any(), any(), any(), any())).thenReturn(mock(Model.class));
+        RuntimeConfigApplier applier = new RuntimeConfigApplier(properties, modelConfig,
+            new MutableDelegatingModel(mock(Model.class)), new NacosPromptService(properties),
+            mock(CustomerServiceService.class), endpointPolicy());
+        CustomerWorkRuntimeConfig dto = sampleDto();
+        dto.getAgent().setMaxIters(null);
+        dto.getMcpServers().get(0).setTransport(null);
+        EvalVersionBinding candidate = EvalVersionBinding.fromRuntimeConfig(dto);
+
+        assertTrue(applier.apply(dto, "sk-plain", null));
+        assertTrue(runningVersions(properties, dto).matchesCandidate(candidate));
+
+        CustomerWorkRuntimeConfig rejected = sampleDto();
+        rejected.getModel().setName("");
+        assertFalse(applier.apply(rejected, "sk-plain", null));
+        assertTrue(runningVersions(properties, dto).matchesCandidate(candidate), "应用失败时版本不能跟着变");
+    }
+
+    private EvalVersionBinding runningVersions(CustomerWorkProperties properties, CustomerWorkRuntimeConfig dto) {
+        return EvalVersionBinding.fromProperties(properties, EvalType.INTENT,
+            PromptVersion.fingerprintOf(dto.getSystemPrompt()), "judge", "rubric");
     }
 
     @Test
@@ -461,7 +499,8 @@ class RuntimeConfigApplierTest {
         assertEquals(2048, properties.getModel().getMaxTokens());
         assertEquals(0.5, properties.getModel().getTopP());
         assertFalse(properties.getModel().getRetry().isEnabled(), "显式关闭必须覆盖部署配置");
-        assertEquals(new ModelSampling(0.0, 2048, 0.5), properties.getModel().publishedSampling());
+        assertEquals(EvalVersionBinding.fromRuntimeConfig(tuned).modelVersion(),
+            properties.publishedVersions().modelVersion());
 
         assertTrue(applier.apply(sampleDto(), "sk-plain", null));
         assertEquals(0.4, properties.getModel().getTemperature(), "清空后回到部署基线，不能停在上次热值");
@@ -470,7 +509,8 @@ class RuntimeConfigApplierTest {
         assertTrue(properties.getModel().getRetry().isEnabled(), "未下发重试时不能关掉部署方开启的重试");
         assertEquals(4, properties.getModel().getRetry().getMaxAttempts());
         assertEquals(250, properties.getModel().getRetry().getBackoffMs());
-        assertTrue(properties.getModel().publishedSampling().isEmpty());
+        assertEquals(EvalVersionBinding.fromRuntimeConfig(sampleDto()).modelVersion(),
+            properties.publishedVersions().modelVersion());
     }
 
     /** baseUrl 留空时实际会请求厂商默认端点，它同样要过白名单，否则留空就是一条绕过路径。 */

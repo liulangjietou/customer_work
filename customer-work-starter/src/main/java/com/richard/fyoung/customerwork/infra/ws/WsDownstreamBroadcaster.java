@@ -32,10 +32,24 @@ public interface WsDownstreamBroadcaster {
      */
     void subscribe(WsDownstreamDelivery delivery);
 
+    /** 是否真的能把下行消息送到其他副本；多副本部署的启动检查据此判断，不只看配置值。 */
+    default boolean crossReplica() {
+        return false;
+    }
+
+    /** 当前是否处于已订阅状态；断开期间其他副本发来的下行消息收不到。 */
+    default boolean subscribed() {
+        return false;
+    }
+
     /** 本地投递回调。 */
     @FunctionalInterface
     interface WsDownstreamDelivery {
         /** @return 本副本是否真的投递成功（该连接是否在本副本上） */
         boolean deliver(WsDownstreamTarget target, String id, String frameJson);
+
+        /** 本副本可能漏收了一段广播：通知本副本的全部连接重新拉取已保存的记录。 */
+        default void resync() {
+        }
     }
 }

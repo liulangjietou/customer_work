@@ -20,6 +20,7 @@ import com.richard.fyoung.customeradmin.aiconfig.experiment.domain.ModelExperime
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customeradmin.eval.config.EvalGatewayProvider;
+import com.richard.fyoung.customeradmin.eval.service.EvalDatasetAdminService;
 import com.richard.fyoung.customerwork.capability.eval.EvalRun;
 import com.richard.fyoung.customerwork.capability.eval.EvalRunStore;
 import com.richard.fyoung.customerwork.capability.eval.EvalType;
@@ -36,6 +37,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 评测发布门禁编排：读取策略与客服端评测事实，在既有可靠发布任务上记录通过/阻断/豁免。
@@ -53,6 +55,7 @@ public class EvalReleaseGateService {
     private final RuntimePublishTaskMapper taskMapper;
     private final RuntimePublishTaskService taskService;
     private final EvalGatewayProvider gatewayProvider;
+    private final EvalDatasetAdminService datasetService;
     private final EvalGateEvaluator evaluator;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -61,8 +64,9 @@ public class EvalReleaseGateService {
                                   EvalGateOverrideMapper overrideMapper,
                                   RuntimePublishTaskMapper taskMapper,
                                   RuntimePublishTaskService taskService,
-                                  EvalGatewayProvider gatewayProvider) {
-        this(policyMapper, overrideMapper, taskMapper, taskService, gatewayProvider,
+                                  EvalGatewayProvider gatewayProvider,
+                                  EvalDatasetAdminService datasetService) {
+        this(policyMapper, overrideMapper, taskMapper, taskService, gatewayProvider, datasetService,
             new EvalGateEvaluator());
     }
 
@@ -71,12 +75,14 @@ public class EvalReleaseGateService {
                            RuntimePublishTaskMapper taskMapper,
                            RuntimePublishTaskService taskService,
                            EvalGatewayProvider gatewayProvider,
+                           EvalDatasetAdminService datasetService,
                            EvalGateEvaluator evaluator) {
         this.policyMapper = policyMapper;
         this.overrideMapper = overrideMapper;
         this.taskMapper = taskMapper;
         this.taskService = taskService;
         this.gatewayProvider = gatewayProvider;
+        this.datasetService = datasetService;
         this.evaluator = evaluator;
     }
 
@@ -113,7 +119,7 @@ public class EvalReleaseGateService {
             EvalRun baseline = current == null ? null
                 : store.findBaseline(current.evalType(), current.runId()).orElse(null);
             EvalGateCheckResult check = evaluator.evaluate(
-                rule, current, baseline, gateCandidate);
+                rule, current, baseline, gateCandidate, caseEvidence(rule, current));
             if (experimentAction == ModelExperimentPublishAction.ACTIVATE) {
                 check = withNotice(check, EXPERIMENT_BASELINE_NOTICE);
             }
@@ -131,6 +137,18 @@ public class EvalReleaseGateService {
         taskService.recordGateDecision(task, writeJson(prepared.versionBinding()),
             writeJson(runIds), writeJson(decision), decision.status(), failureSummary);
         return decision;
+    }
+
+    /** 一次读出运行绑定的冻结用例集合；快照本身有问题算证据不足，存储不可用则抛出由发布任务重试。 */
+    private EvalCaseEvidence caseEvidence(EvalGateRule rule, EvalRun current) {
+        if (current == null) {
+            return EvalCaseEvidence.verified(Set.of());
+        }
+        try {
+            return EvalCaseEvidence.verified(datasetService.executedCaseIds(current, rule.evalType()));
+        } catch (BizException e) {
+            return EvalCaseEvidence.unverifiable(e.getMessage());
+        }
     }
 
     private ModelExperimentPublishAction experimentAction(RuntimePublishTask task) {

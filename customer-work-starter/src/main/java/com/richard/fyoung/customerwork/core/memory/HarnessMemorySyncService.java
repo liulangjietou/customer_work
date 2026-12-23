@@ -1,5 +1,10 @@
 package com.richard.fyoung.customerwork.core.memory;
 
+import java.util.TreeSet;
+import java.util.Set;
+import java.util.OptionalLong;
+import java.util.Objects;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customerwork.core.constant.AgentFileNames;
@@ -20,7 +25,6 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -49,14 +53,19 @@ public class HarnessMemorySyncService {
     private static final String SUBJECTS_DIR = "memory-subjects";
     /** 框架存放按日要点的目录名，与 {@code WorkspaceManager#getMemoryDir} 一致。 */
     private static final String LEDGER_DIR = "memory";
-    /** 上一次同步内容的指纹，用来区分"本地有新内容"与"别的副本更新过"。 */
+    /** 上一次同步的版本与内容，合并时以它为基准区分"本地有新内容"与"别的副本更新过"。 */
     private static final String MARKER_FILE = ".synced";
     /** 运维可能放在公共工作区里的共享文件，主体工作区要能继续读到。 */
     private static final List<String> SHARED_ENTRIES = List.of("AGENTS.md", "KNOWLEDGE.md", "knowledge", "skills",
         "subagents");
     private static final int LOCK_STRIPES = 64;
+    /** 其它副本抢先写入时重新读取合并的次数；用尽后保留本机改动，留给下一次同步。 */
+    private static final int MAX_SAVE_ATTEMPTS = 5;
+    /** 每个主体最多保留的冲突记录数，超出时丢弃最早的。 */
+    private static final int MAX_CONFLICTS = 20;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final TypeReference<TreeMap<String, String>> BUNDLE_TYPE = new TypeReference<>() { };
+    private static final TypeReference<List<HarnessMemoryMerge.Conflict>> CONFLICTS_TYPE = new TypeReference<>() { };
 
     private final HarnessMemoryStore memoryStore;
     private final CustomerWorkProperties properties;
@@ -97,9 +106,9 @@ public class HarnessMemorySyncService {
      * 双向同步一次。
      *
      * <ul>
-     *   <li>本地自上次同步后有变化：回写权威存储（同一主体多处并发时后写覆盖）；</li>
-     *   <li>本地没变而权威侧不同：用权威侧覆盖本地，换机、重启与其它副本的更新由此生效；</li>
-     *   <li>同步过、但权威侧已不存在：说明记忆在别处被清除，本地一并删除，不能再写回去。</li>
+     *   <li>本地与其它副本改的是不同文件：两边都保留；改了同一个文件的处理见 {@link HarnessMemoryMerge}；</li>
+     *   <li>写入以读到的版本为条件，期间被其它副本抢先时重新读取再合并，不会整包覆盖；</li>
+     *   <li>本机副本基于清除之前的版本，或来历不明而存储已有记录：丢弃本机内容，不能把已清除的记忆写回去。</li>
      * </ul>
      */
     public void sync(MemorySubjectKey subject) {
@@ -107,28 +116,57 @@ public class HarnessMemorySyncService {
         synchronized (lockOf(scopeId)) {
             try {
                 Path workspace = workspaceOf(subject);
-                Map<String, String> local = readLocal(workspace);
-                Optional<Map<String, String>> stored = loadStored(scopeId);
-                String synced = readMarker(workspace);
-
-                if (stored.isEmpty() && synced != null) {
-                    replaceLocal(workspace, Map.of());
-                    Files.deleteIfExists(workspace.resolve(MARKER_FILE));
-                    return;
+                for (int attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt++) {
+                    if (trySync(scopeId, workspace)) {
+                        return;
+                    }
                 }
-                boolean localChanged = !local.isEmpty()
-                    && (synced == null ? stored.isEmpty() : !fingerprint(local).equals(synced));
-                if (localChanged) {
-                    memoryStore.save(scopeId, MAPPER.writeValueAsString(local));
-                    writeMarker(workspace, local);
-                } else if (stored.isPresent() && !stored.get().equals(local)) {
-                    replaceLocal(workspace, stored.get());
-                    writeMarker(workspace, stored.get());
-                }
+                log.error("sync harness memory gave up after repeated version conflicts, code={}, scopeId={}",
+                    "HARNESS-MEMORY-SYNC-CONTENTION", scopeId);
             } catch (Exception e) {
                 log.error("sync harness memory failed, code={}, scopeId={}", "HARNESS-MEMORY-SYNC-FAIL", scopeId, e);
             }
         }
+    }
+
+    /** 返回 false 表示写入前存储又变了，需要重来。 */
+    private boolean trySync(String scopeId, Path workspace) throws IOException {
+        SyncMarker marker = readMarker(workspace);
+        HarnessMemorySnapshot stored = memoryStore.load(scopeId);
+        Map<String, String> storedFiles = filesOf(stored);
+        if (isObsolete(marker, stored)) {
+            replaceLocal(workspace, storedFiles);
+            writeMarker(workspace, new SyncMarker(stored.version(), storedFiles));
+            return true;
+        }
+        Map<String, String> base = marker == null ? Map.of() : marker.files();
+        Map<String, String> local = readLocal(workspace);
+        HarnessMemoryMerge merge = HarnessMemoryMerge.merge(base, local, storedFiles);
+        long version = stored.version();
+        if (!merge.files().equals(storedFiles) || !merge.conflicts().isEmpty()) {
+            OptionalLong saved = memoryStore.save(scopeId, version, MAPPER.writeValueAsString(merge.files()),
+                appendConflicts(stored.conflicts(), merge.conflicts()));
+            if (saved.isEmpty()) {
+                return false;
+            }
+            version = saved.getAsLong();
+            if (!merge.conflicts().isEmpty()) {
+                log.error("harness memory conflict kept for recovery, code={}, scopeId={}, files={}",
+                    "HARNESS-MEMORY-CONFLICT", scopeId, merge.conflicts().size());
+            }
+        }
+        writeMarker(workspace, new SyncMarker(version, applyMerged(workspace, local, merge.files())));
+        return true;
+    }
+
+    /** 本机副本不再有效：来历不明而存储已有记录、记录已被删除，或记忆在它之后被清除过。 */
+    private static boolean isObsolete(SyncMarker marker, HarnessMemorySnapshot stored) {
+        if (marker == null) {
+            return stored.exists();
+        }
+        return marker == SyncMarker.UNKNOWN
+            || marker.version() != 0 && !stored.exists()
+            || marker.version() < stored.erasedVersion();
     }
 
     /** 只清除本机工作副本：主体已撤回授权时，把后台任务可能又写出来的文件删掉。 */
@@ -143,22 +181,23 @@ public class HarnessMemorySyncService {
         }
     }
 
-    /** 隐私擦除：权威存储与本机工作副本一并删除。存储删除失败必须抛出，不能假装已删除。 */
+    /** 隐私擦除：权威存储与本机工作副本一并清除。存储清除失败必须抛出，不能假装已清除。 */
     public void erase(MemorySubjectKey subject) {
-        memoryStore.delete(subject.scopeId());
+        memoryStore.erase(subject.scopeId());
         discardLocal(subject);
     }
 
-    /** 主体本人查看：整理后的记忆在前，尚未合并的按日要点在后；没有记忆时返回空串。读取失败照常抛出。 */
+    /** 主体本人查看：整理后的记忆在前，按日要点其次，冲突中未采用的内容在后；没有时返回空串。读取失败照常抛出。 */
     public String view(MemorySubjectKey subject) {
         try {
-            Map<String, String> bundle = loadStored(subject.scopeId()).orElse(Map.of());
-            return bundle.entrySet().stream()
+            HarnessMemorySnapshot stored = memoryStore.load(subject.scopeId());
+            Stream<String> current = filesOf(stored).entrySet().stream()
                 .filter(entry -> entry.getKey().endsWith(".md") && !entry.getValue().isBlank())
                 .sorted(Comparator.comparing((Map.Entry<String, String> entry) ->
                     !entry.getKey().endsWith(AgentFileNames.MEMORY_MD)).thenComparing(Map.Entry::getKey))
-                .map(entry -> entry.getValue().strip())
-                .collect(Collectors.joining("\n\n"));
+                .map(entry -> entry.getValue().strip());
+            Stream<String> unused = conflictsOf(stored.conflicts()).stream().map(conflict -> conflict.content().strip());
+            return Stream.concat(current, unused).filter(text -> !text.isEmpty()).collect(Collectors.joining("\n\n"));
         } catch (IOException e) {
             throw new IllegalStateException("harness memory content is not readable", e);
         }
@@ -177,9 +216,20 @@ public class HarnessMemorySyncService {
         return Path.of(dir == null || dir.isBlank() ? RuntimeWorkDir.of("workspace") : dir);
     }
 
-    private Optional<Map<String, String>> loadStored(String scopeId) throws IOException {
-        Optional<String> content = memoryStore.load(scopeId);
-        return content.isEmpty() ? Optional.empty() : Optional.of(MAPPER.readValue(content.get(), BUNDLE_TYPE));
+    private static Map<String, String> filesOf(HarnessMemorySnapshot stored) throws IOException {
+        return stored.exists() ? MAPPER.readValue(stored.content(), BUNDLE_TYPE) : Map.of();
+    }
+
+    private static List<HarnessMemoryMerge.Conflict> conflictsOf(String conflicts) throws IOException {
+        return conflicts == null ? List.of() : MAPPER.readValue(conflicts, CONFLICTS_TYPE);
+    }
+
+    private static String appendConflicts(String existing, List<HarnessMemoryMerge.Conflict> added) throws IOException {
+        if (added.isEmpty()) {
+            return existing;
+        }
+        List<HarnessMemoryMerge.Conflict> all = Stream.concat(conflictsOf(existing).stream(), added.stream()).toList();
+        return MAPPER.writeValueAsString(all.subList(Math.max(0, all.size() - MAX_CONFLICTS), all.size()));
     }
 
     /** 相对路径 → 内容。不跟随符号链接，共享文件不会被当成记忆存走。 */
@@ -210,6 +260,7 @@ public class HarnessMemorySyncService {
             && LEDGER_DIR.equals(parent.getFileName().toString());
     }
 
+    /** 无条件改成目标内容，用于本机副本已作废的情况。 */
     private void replaceLocal(Path workspace, Map<String, String> target) throws IOException {
         for (String stale : readLocal(workspace).keySet()) {
             if (!target.containsKey(stale)) {
@@ -217,27 +268,71 @@ public class HarnessMemorySyncService {
             }
         }
         for (Map.Entry<String, String> entry : target.entrySet()) {
-            Path file = workspace.resolve(entry.getKey()).normalize();
-            if (!file.startsWith(workspace.normalize())) {
-                throw new IOException("harness memory path escapes workspace");
-            }
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, entry.getValue(), StandardCharsets.UTF_8);
+            writeLocal(workspace, entry.getKey(), entry.getValue());
         }
     }
 
-    private static String readMarker(Path workspace) throws IOException {
+    /**
+     * 把合并结果写到本机，返回各文件新的合并基准。
+     *
+     * <p>框架的后台任务可能在读取之后又写了某个文件。这样的文件不覆盖，并以读取时的内容为基准：
+     * 那部分已经并入存储，下一次同步只应合并之后新写的内容。</p>
+     */
+    private Map<String, String> applyMerged(Path workspace, Map<String, String> local,
+                                            Map<String, String> merged) throws IOException {
+        Map<String, String> current = readLocal(workspace);
+        Map<String, String> applied = new TreeMap<>(merged);
+        Set<String> paths = new TreeSet<>(current.keySet());
+        paths.addAll(local.keySet());
+        paths.addAll(merged.keySet());
+        for (String path : paths) {
+            String target = merged.get(path);
+            if (!Objects.equals(current.get(path), local.get(path))) {
+                if (local.containsKey(path)) {
+                    applied.put(path, local.get(path));
+                } else {
+                    applied.remove(path);
+                }
+            } else if (target == null) {
+                Files.deleteIfExists(workspace.resolve(path));
+            } else if (!target.equals(current.get(path))) {
+                writeLocal(workspace, path, target);
+            }
+        }
+        return applied;
+    }
+
+    private static void writeLocal(Path workspace, String path, String content) throws IOException {
+        Path file = workspace.resolve(path).normalize();
+        if (!file.startsWith(workspace.normalize())) {
+            throw new IOException("harness memory path escapes workspace");
+        }
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+    }
+
+    private static SyncMarker readMarker(Path workspace) throws IOException {
         Path marker = workspace.resolve(MARKER_FILE);
-        return Files.exists(marker) ? Files.readString(marker, StandardCharsets.UTF_8) : null;
+        if (Files.notExists(marker)) {
+            return null;
+        }
+        try {
+            return MAPPER.readValue(Files.readString(marker, StandardCharsets.UTF_8), SyncMarker.class);
+        } catch (JsonProcessingException e) {
+            // 旧格式只有内容指纹，无从判断基于哪个版本，一律以权威存储为准。
+            log.info("harness memory sync marker is not readable, taking the stored version");
+            return SyncMarker.UNKNOWN;
+        }
     }
 
-    private static void writeMarker(Path workspace, Map<String, String> bundle) throws IOException {
+    private static void writeMarker(Path workspace, SyncMarker marker) throws IOException {
         Files.createDirectories(workspace);
-        Files.writeString(workspace.resolve(MARKER_FILE), fingerprint(bundle), StandardCharsets.UTF_8);
+        Files.writeString(workspace.resolve(MARKER_FILE), MAPPER.writeValueAsString(marker), StandardCharsets.UTF_8);
     }
 
-    private static String fingerprint(Map<String, String> bundle) throws IOException {
-        return sha256(MAPPER.writeValueAsString(new TreeMap<>(bundle)));
+    /** 上次同步时的存储版本与各文件内容。 */
+    private record SyncMarker(long version, Map<String, String> files) {
+        private static final SyncMarker UNKNOWN = new SyncMarker(-1, Map.of());
     }
 
     private Object lockOf(String scopeId) {

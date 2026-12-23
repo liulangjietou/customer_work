@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.aiconfig.channel.publish.gate;
 
+import java.util.Set;
 import com.richard.fyoung.customerwork.capability.eval.EvalRun;
 import com.richard.fyoung.customerwork.capability.eval.EvalTrigger;
 import com.richard.fyoung.customerwork.capability.eval.EvalType;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,7 +26,7 @@ class EvalGateEvaluatorTest {
             0.90, 0.85, 0.03, 0.02, List.of("critical-refund"));
 
         EvalGateCheckResult result = evaluator.evaluate(rule, current, baseline,
-            candidate("model-1"));
+            candidate("model-1"), executed());
 
         assertTrue(result.passed(), result.failures().toString());
     }
@@ -38,7 +40,7 @@ class EvalGateEvaluatorTest {
             0.90, null, 0.05, null, List.of("critical-refund"));
 
         EvalGateCheckResult result = evaluator.evaluate(rule, current, baseline,
-            candidate("model-2"));
+            candidate("model-2"), executed());
 
         assertFalse(result.passed());
         assertTrue(result.failures().stream().anyMatch(value -> value.contains("候选不一致")));
@@ -53,7 +55,7 @@ class EvalGateEvaluatorTest {
         EvalGateRule rule = rule(EvalType.INTENT, JudgeErrorPolicy.BLOCK, false,
             null, null, 0.10, null, List.of());
 
-        EvalGateCheckResult result = evaluator.evaluate(rule, current, baseline, candidate("model-1"));
+        EvalGateCheckResult result = evaluator.evaluate(rule, current, baseline, candidate("model-1"), executed());
 
         assertFalse(result.passed());
         assertTrue(result.failures().stream().anyMatch(value -> value.contains("数据集版本不同")));
@@ -68,11 +70,59 @@ class EvalGateEvaluatorTest {
         EvalGateRule allowed = rule(EvalType.QUALITY, JudgeErrorPolicy.ALLOW, true,
             0.99, 0.99, null, null, List.of());
 
-        assertFalse(evaluator.evaluate(blocked, errored, null, candidate("model-1")).passed());
+        assertFalse(evaluator.evaluate(blocked, errored, null, candidate("model-1"), executed()).passed());
         EvalGateCheckResult allowedResult = evaluator.evaluate(
-            allowed, errored, null, candidate("model-1"));
+            allowed, errored, null, candidate("model-1"), executed());
         assertTrue(allowedResult.passed(), allowedResult.failures().toString());
         assertTrue(allowedResult.notices().stream().anyMatch(value -> value.contains("ALLOW")));
+    }
+
+    /** 只看失败名单会放过没跑的关键用例：10 条中只跑了 1 条且通过，仍然要拦。 */
+    @Test
+    void criticalCasesMissingFromTheRunShouldBlockByName() {
+        EvalRun current = run("current", EvalType.INTENT, 1.0, 1.0, List.of(), binding("dataset-1", "model-1"), false);
+        EvalGateRule rule = rule(EvalType.INTENT, JudgeErrorPolicy.BLOCK, true,
+            0.90, null, null, null, List.of("critical-refund", "critical-renamed"));
+
+        EvalGateCheckResult result = evaluator.evaluate(rule, current, null, candidate("model-1"),
+            EvalCaseEvidence.verified(Set.of("critical-refund")));
+
+        assertFalse(result.passed());
+        assertEquals(1, result.failures().size());
+        assertTrue(result.failures().get(0).contains("未参评"));
+        assertTrue(result.failures().get(0).contains("critical-renamed"));
+    }
+
+    @Test
+    void unverifiableEvidenceShouldBlockAndNameTheCriticalCases() {
+        EvalRun current = run("current", EvalType.INTENT, 1.0, 1.0, List.of(), binding("dataset-1", "model-1"), false);
+        EvalGateRule rule = rule(EvalType.INTENT, JudgeErrorPolicy.BLOCK, true,
+            null, null, null, null, List.of("critical-refund"));
+
+        EvalGateCheckResult result = evaluator.evaluate(rule, current, null, candidate("model-1"),
+            EvalCaseEvidence.unverifiable("快照缺失"));
+
+        assertFalse(result.passed());
+        assertTrue(result.failures().get(0).contains("快照缺失"));
+        assertTrue(result.failures().get(0).contains("critical-refund"));
+    }
+
+    /** ALLOW 只跳过指标检查；关键用例没有得到 Judge 结论，就不能当成已经通过。 */
+    @Test
+    void judgeErrorAllowanceShouldNotExemptCriticalCases() {
+        EvalRun errored = run("quality", EvalType.QUALITY, 0.0, 0.0,
+            List.of("critical-refund"), binding("dataset-1", "model-1"), true);
+        EvalGateRule allowed = rule(EvalType.QUALITY, JudgeErrorPolicy.ALLOW, true,
+            0.99, 0.99, null, null, List.of("critical-refund"));
+
+        EvalGateCheckResult result = evaluator.evaluate(allowed, errored, null, candidate("model-1"), executed());
+
+        assertFalse(result.passed());
+        assertTrue(result.failures().get(0).contains("critical-refund"));
+    }
+
+    private EvalCaseEvidence executed() {
+        return EvalCaseEvidence.verified(Set.of("critical-refund", "q1"));
     }
 
     private EvalGateRule rule(EvalType type, JudgeErrorPolicy errorPolicy, boolean match,

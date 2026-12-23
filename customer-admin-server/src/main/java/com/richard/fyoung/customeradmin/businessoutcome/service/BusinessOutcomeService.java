@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.businessoutcome.service;
 
+import com.richard.fyoung.customeradmin.businessoutcome.dto.RepeatQuestionRow;
 import com.richard.fyoung.customeradmin.businessoutcome.dto.BusinessOutcomeAggregateRow;
 import com.richard.fyoung.customeradmin.businessoutcome.dto.BusinessOutcomeDefinitions;
 import com.richard.fyoung.customeradmin.businessoutcome.dto.BusinessOutcomeSessionPageVO;
@@ -36,11 +37,13 @@ public class BusinessOutcomeService {
     private static final int MAX_PAGE_SIZE = 200;
     private static final String DATA_SOURCE = "CUSTOMER_WORK_DATABASE";
     private static final BusinessOutcomeDefinitions DEFINITIONS = new BusinessOutcomeDefinitions(
-        "session_id 非空，且窗口内至少有一条调用日志；窗口按调用 start_time 左闭右开",
+        "session_id 非空，且窗口内至少有一条用户调用日志（不含评测与拨测）；窗口按调用 start_time 左闭右开",
         "窗口内该 session 的调用 success 均为 true；这是技术成功，不等同业务问题已解决",
         "技术成功且权威 cw_ticket 未记录转人工事实；仅为自动解决代理指标",
         "同 session 的权威 cw_ticket 已记录 handoff_at_ms/handoff_reason",
-        "仅关联同租户同 session 的 cw_csat_survey；满意定义为已提交评分 >= 4",
+        "坐席标记处理完、等待用户确认的会话中，由用户本人确认且之后未重新打开的占比；超时自动确认不算",
+        "登录用户在窗口内问过的不同问题中，同一用户原文相同且问过不止一次的占比；不足 4 个字的内容不计",
+        "仅关联同租户同 session 的 cw_csat_survey；满意定义为已提交评分 >= 4；未响应邀请单独列出，满意率不能代表这部分用户",
         "汇总窗口内调用日志 total_tokens；缺失调用通过 availability 显式披露",
         "每个 MODEL 分段按调用时冻结价目与真实 token 结算，call/session 直接求和；缺价、缺 usage、非法 usage 或混合币种不伪合计"
     );
@@ -71,6 +74,12 @@ public class BusinessOutcomeService {
         long knownTokenCalls = value(aggregate.getKnownTokenCalls());
         long unknownTokenCalls = value(aggregate.getUnknownTokenCalls());
         long responded = value(aggregate.getCsatRespondedSessions());
+        long invited = value(aggregate.getCsatInvitedSessions());
+        long confirmRequested = value(aggregate.getConfirmRequestedSessions());
+        long userConfirmed = value(aggregate.getUserConfirmedSessions());
+        RepeatQuestionRow repeat = mapper().repeatQuestions(scope.tenantId(), scope.agentCode(), fromMs, toMs);
+        long asked = value(repeat.getAskedQuestions());
+        long repeated = value(repeat.getRepeatedQuestions());
         MetricAvailability tokenAvailability = tokenAvailability(totalCalls, knownTokenCalls,
             unknownTokenCalls);
         Long totalTokens = knownTokenCalls == 0 ? null : value(aggregate.getKnownTotalTokens());
@@ -82,9 +91,10 @@ public class BusinessOutcomeService {
         return new BusinessOutcomeSummaryVO(scope.tenantId(), scope.agentCode(), fromMs, toMs,
             clock.millis(), DATA_SOURCE, sessions, successful, ratio(successful, sessions),
             autoResolved, ratio(autoResolved, sessions), handoffs, ratio(handoffs, sessions),
+            confirmRequested, userConfirmed, ratioOrNull(userConfirmed, confirmRequested),
+            asked, repeated, ratioOrNull(repeated, asked),
             totalCalls, totalTokens, tokenAvailability,
-            value(aggregate.getCsatInvitedSessions()), responded,
-            ratio(responded, value(aggregate.getCsatInvitedSessions())),
+            invited, responded, ratio(responded, invited), ratioOrNull(invited - responded, invited),
             scale(aggregate.getAverageCsat()),
             ratio(value(aggregate.getCsatSatisfiedSessions()), responded),
             cost.totalCost(), cost.currency(), cost.costPerAutoResolved(),
@@ -218,6 +228,11 @@ public class BusinessOutcomeService {
         }
         return BigDecimal.valueOf(numerator).divide(BigDecimal.valueOf(denominator), RATIO_SCALE,
             RoundingMode.HALF_UP);
+    }
+
+    /** 没有样本时返回空而不是 0，避免把“没人被问过”显示成“没人满意”。 */
+    private static BigDecimal ratioOrNull(long numerator, long denominator) {
+        return denominator == 0 ? null : ratio(numerator, denominator);
     }
 
     private static BigDecimal scale(BigDecimal value) {

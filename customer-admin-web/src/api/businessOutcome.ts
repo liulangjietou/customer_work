@@ -12,6 +12,8 @@ export interface BusinessOutcomeDefinitions {
   successfulSession: string
   autoResolvedProxy: string
   handoffSession: string
+  userConfirmed: string
+  repeatQuestion: string
   csat: string
   token: string
   cost: string
@@ -31,12 +33,20 @@ export interface BusinessOutcomeSummary {
   autoResolvedProxyRate: number
   handoffSessions: number
   handoffRate: number
+  confirmRequestedSessions: number
+  userConfirmedSessions: number
+  /** 没有样本时为 null，不能显示成 0% */
+  userConfirmedRate: number | null
+  askedQuestions: number
+  repeatedQuestions: number
+  repeatedQuestionRate: number | null
   totalCalls: number
   totalTokens: number | null
   tokenAvailability: MetricAvailability
   csatInvitedSessions: number
   csatRespondedSessions: number
   csatResponseRate: number
+  csatUnansweredRate: number | null
   averageCsat: number | null
   csatSatisfiedRate: number
   totalCost: number | null

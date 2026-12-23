@@ -45,8 +45,32 @@ public interface ApprovalStore {
     /** 原子取得带 fencing token 的执行租约并累计尝试次数。 */
     boolean claimExecution(String id, int maxAttempts, long startedAtMs, String fencingToken);
 
-    /** 仅当前 fencing token 持有者可写入执行结果。 */
-    boolean completeExecution(String id, String fencingToken, boolean success, String failureReason);
+    /**
+     * 仅当前 fencing token 持有者可写入执行结果。
+     *
+     * <p>成功且审批关联了售后工单时，必须在同一次写入里标记为待同步：执行结果落库后进程随时可能退出，
+     * 分两次写会丢掉“还没同步”这件事，客户会一直看到旧状态。</p>
+     *
+     * @param operator 款项付出的登记人
+     */
+    boolean completeExecution(String id, String fencingToken, String operator, boolean success, String failureReason);
+
+    /** 当前租户已付款但业务单据尚未同步的审批单，先付款的在前；订单号可为 null。 */
+    default PageResult<ApprovalRequest> pageWriteBackPending(String orderId, int page, int size) {
+        List<ApprovalRequest> matched = findAll().stream()
+            .filter(request -> request.getWriteBackStatus() == WriteBackStatus.PENDING)
+            .filter(request -> orderId == null || orderId.equals(request.getOrderId()))
+            .sorted(Comparator.comparingLong(ApprovalRequest::getExecutedAtMs))
+            .toList();
+        return new PageResult<>(matched.size(),
+            matched.stream().skip((long) (page - 1) * size).limit(size).toList());
+    }
+
+    /** 标记业务单据已同步；重复标记无副作用。 */
+    void markWriteBackSynced(String id);
+
+    /** 全部租户的待同步积压，供监控使用。 */
+    WriteBackBacklog writeBackBacklog();
 
     /** 把崩溃遗留且已超时的执行租约转为可重试失败态。 */
     int recoverStuckExecutions(long startedBeforeMs);

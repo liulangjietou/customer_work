@@ -64,6 +64,29 @@ public class TicketService {
     }
 
     /**
+     * 用户开启会话：同一用户同时只能有一个进行中的会话。两端同时新建时只有一端成功，另一端拿到已有的那一张。
+     */
+    public SessionOpening openForUser(String sessionId, String userId, TicketCategory category) {
+        return transactionExecutor.execute(() -> store.withUserSessionLock(userId, () ->
+            store.findActiveByUser(userId)
+                .map(active -> new SessionOpening(active, true))
+                .orElseGet(() -> new SessionOpening(
+                    createForSession(sessionId, userId, null, category), false))));
+    }
+
+    /**
+     * 用户重开自己的会话并回到 AI 自助，与 {@link #openForUser} 共用同一条唯一约束。
+     * 要重开的正是当前进行中的会话（重复点击、另一端已重开）时直接返回，不重复记录事件。
+     */
+    public SessionOpening reopenForUser(String ticketId, String userId, String reason) {
+        return transactionExecutor.execute(() -> store.withUserSessionLock(userId, () ->
+            store.findActiveByUser(userId)
+                .map(active -> new SessionOpening(active, !active.getId().equals(ticketId)))
+                .orElseGet(() -> new SessionOpening(
+                    reopenToAi(ticketId, reason, TicketActorType.USER, userId), false))));
+    }
+
+    /**
      * 请求转人工：按会话定位活跃工单（找不到 fast-fail），推进 AI_SERVING → WAITING_AGENT。
      * 仅当发生真实流转（实体返回 true）时才追加事件并广播——已在人工链路的幂等空转不重复发事件。
      */

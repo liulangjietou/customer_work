@@ -31,6 +31,8 @@ export const denyRefund = (approvalId: string, note: string) =>
   post<RefundApprovalVO>(`/approvals/${id(approvalId)}/deny`, { note })
 export const confirmRefundPaid = (approvalId: string) =>
   post<RefundApprovalVO>(`/approvals/${id(approvalId)}/confirm-execution`)
+export const syncRefundOrder = (approvalId: string) =>
+  post<RefundApprovalVO>(`/approvals/${id(approvalId)}/sync`)
 
 export const pageAfterSalesRequests = (query: AfterSalesPageQuery) => page<AfterSalesRequestVO>('/requests', query)
 export const approveAfterSalesRequest = (refundNo: string, note?: string) =>

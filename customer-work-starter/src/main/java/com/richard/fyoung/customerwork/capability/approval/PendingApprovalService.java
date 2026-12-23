@@ -11,6 +11,7 @@ import com.richard.fyoung.customerwork.capability.aftersales.PendingWorkPublishe
 import com.richard.fyoung.customerwork.core.common.PageResult;
 import com.richard.fyoung.customerwork.infra.transaction.CustomerWorkTransactionExecutor;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -46,6 +47,7 @@ public class PendingApprovalService {
     public static final String SYSTEM_OPERATOR = "system";
 
     private static final String ID_PREFIX = "AP-";
+    private static final int WRITE_BACK_PAGE_SIZE = 200;
     private static final long EXECUTION_LEASE_TIMEOUT_MS = 5 * 60 * 1000L;
 
     private final ApprovalStore store;
@@ -107,9 +109,18 @@ public class PendingApprovalService {
         return submit(type, sessionId, orderId, amount, reason, null);
     }
 
-    /** 登记一张由售后工单产生的待审批单，审批结论会回写到该工单。 */
+    /**
+     * 登记一张由售后工单产生的待审批单，审批结论会回写到该工单。
+     *
+     * <p>同一工单只登记一次：重试时返回原来那张，不再提醒。可以在调用方的事务里执行，待办提醒在提交后才发出。</p>
+     */
     public ApprovalRequest submit(ApprovalType type, String sessionId,
                                   String orderId, String amount, String reason, String refundNo) {
+        Optional<ApprovalRequest> registered = store.findByRefundNo(refundNo);
+        if (registered.isPresent()) {
+            log.info("approval already registered: id={}, refundNo={}", registered.get().getId(), refundNo);
+            return registered.get();
+        }
         String id = ID_PREFIX + UUID.randomUUID();
         ApprovalRequest req = new ApprovalRequest(id, type, sessionId, orderId, amount, reason,
             System.currentTimeMillis(), refundNo);
@@ -117,7 +128,7 @@ public class PendingApprovalService {
         log.info("approval submitted: id={}, type={}, order={}, session={}, refundNo={}",
             id, type, orderId, sessionId, refundNo);
         if (pendingWorkPublisher != null) {
-            pendingWorkPublisher.pending(pendingWork(req));
+            transactions.afterCommit(() -> pendingWorkPublisher.pending(pendingWork(req)));
         }
         return req;
     }
@@ -169,14 +180,13 @@ public class PendingApprovalService {
         ApprovalRequest current = require(id);
         String fencingToken = UUID.randomUUID().toString();
         if (!store.claimExecution(id, Integer.MAX_VALUE, System.currentTimeMillis(), fencingToken)
-            || !store.completeExecution(id, fencingToken, true, null)) {
+            || !store.completeExecution(id, fencingToken, operator, true, null)) {
             throw new IllegalStateException("approval payout cannot be confirmed: id=" + id
                 + ", status=" + current.getStatus() + ", execution=" + current.getExecutionStatus());
         }
         log.info("approval payout confirmed manually: id={}, operator={}", id, operator);
-        ApprovalRequest executed = require(id);
-        notifyExecuted(executed, operator);
-        return executed;
+        syncAfterExecution(id);
+        return require(id);
     }
 
     /** 决策与业务单据回写在同一事务：任一失败则整体不生效，由操作员重试。 */
@@ -192,16 +202,72 @@ public class PendingApprovalService {
         });
     }
 
-    /** 钱已经付出，回写失败只记日志，不得改变执行结果。 */
-    private void notifyExecuted(ApprovalRequest request, String operator) {
-        for (ApprovalDecisionListener listener : decisionListeners) {
-            try {
-                listener.onExecuted(request, operator);
-            } catch (Exception e) {
-                log.error("approval executed callback failed, errorCode={}, id={}",
-                    "APPROVAL-EXECUTED-CALLBACK-FAIL", request.getId(), e);
+    /** 钱已经付出，同步失败不得改变执行结果；待同步标记已随执行结果落库，由巡检继续补写。 */
+    private void syncAfterExecution(String id) {
+        try {
+            writeBack(require(id));
+        } catch (Exception e) {
+            log.error("approval write back failed, will retry, errorCode={}, id={}",
+                "APPROVAL-EXECUTED-CALLBACK-FAIL", id, e);
+        }
+    }
+
+    /** 只把执行结果同步到业务单据，不触碰执行器；全部监听器成功才落标。 */
+    private void writeBack(ApprovalRequest executed) {
+        decisionListeners.forEach(listener -> listener.onExecuted(executed, executed.getExecutedBy()));
+        if (executed.getWriteBackStatus() == WriteBackStatus.PENDING) {
+            store.markWriteBackSynced(executed.getId());
+        }
+    }
+
+    /** 已付款但业务单据尚未同步的审批单，先付款的在前，供人工核对；订单号可为 null。 */
+    public PageResult<ApprovalRequest> pageWriteBackPending(String orderId, int page, int size) {
+        return store.pageWriteBackPending(orderId, page, size);
+    }
+
+    /**
+     * 人工重新同步一张已付款审批单；已同步时直接返回，不会再次付款。
+     *
+     * @throws IllegalStateException 款项尚未付出，或业务单据状态与付款结果对不上，需要核对后处理
+     */
+    public ApprovalRequest syncWriteBack(String id) {
+        ApprovalRequest request = require(id);
+        if (request.getExecutionStatus() != ExecutionStatus.EXECUTED) {
+            throw new IllegalStateException("approval payout has not been executed: id=" + id
+                + ", execution=" + request.getExecutionStatus());
+        }
+        if (request.getWriteBackStatus() == WriteBackStatus.PENDING) {
+            writeBack(request);
+        }
+        return require(id);
+    }
+
+    /**
+     * 巡检补写当前租户的待同步单据；单张失败不影响其余，失败的留到下一轮。
+     *
+     * @return 本次补写成功的张数
+     */
+    public int retryWriteBacks() {
+        // 先取全再处理：补写成功的会离开列表，边翻页边处理会漏掉后面的
+        List<ApprovalRequest> pending = new ArrayList<>();
+        for (int page = 1; ; page++) {
+            List<ApprovalRequest> items = store.pageWriteBackPending(null, page, WRITE_BACK_PAGE_SIZE).items();
+            pending.addAll(items);
+            if (items.size() < WRITE_BACK_PAGE_SIZE) {
+                break;
             }
         }
+        int synced = 0;
+        for (ApprovalRequest request : pending) {
+            try {
+                writeBack(request);
+                synced++;
+            } catch (Exception e) {
+                log.error("approval write back retry failed, errorCode={}, id={}, refundNo={}",
+                    "APPROVAL-WRITEBACK-RETRY-FAIL", request.getId(), request.getRefundNo(), e);
+            }
+        }
+        return synced;
     }
 
     /**
@@ -243,13 +309,13 @@ public class PendingApprovalService {
             log.error("approval execution failed, errorCode={}, id={}, attempts={}",
                 "APPROVAL-EXEC-FAIL", req.getId(), req.getExecutionAttempts(), e);
         }
-        if (!store.completeExecution(id, fencingToken, success, failureReason)) {
+        if (!store.completeExecution(id, fencingToken, SYSTEM_OPERATOR, success, failureReason)) {
             log.error("approval execution completion fenced, errorCode={}, id={}, token={}",
                 "APPROVAL-EXEC-FENCED", id, fencingToken);
             return false;
         }
         if (success) {
-            notifyExecuted(require(id), SYSTEM_OPERATOR);
+            syncAfterExecution(id);
         }
         return true;
     }

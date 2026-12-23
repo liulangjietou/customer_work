@@ -7,5 +7,6 @@ package com.richard.fyoung.customeradmin.ticket.dto;
 public record RefundApprovalVO(String id, String refundNo, String sessionId, String orderId, String amount,
                                String reason, String status, String operator, String decisionNote,
                                long createdAtMs, long decidedAtMs, String executionStatus,
-                               String executionFailureReason, int executionAttempts) {
+                               String executionFailureReason, int executionAttempts,
+                               String writeBackStatus) {
 }

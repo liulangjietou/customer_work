@@ -251,7 +251,7 @@ public class TenantAccessNacosService implements DisposableBean {
     }
 
     private String dataId(String tenantId) {
-        return properties.getNacos().getTenantAccessDataId() + "-tenant-" + tenantId;
+        return TenantScopedDataIds.of(properties.getNacos().getTenantAccessDataId(), tenantId);
     }
 
     private ConfigService configService() throws Exception {

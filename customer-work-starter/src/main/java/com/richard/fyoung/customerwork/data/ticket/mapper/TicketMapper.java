@@ -30,4 +30,7 @@ public interface TicketMapper extends BaseMapper<TicketDO> {
 
     /** 原子抢单：仅当当前为 WAITING_AGENT 时置 PROCESSING 并绑定坐席，返回受影响行数（0 表示已被抢走）。 */
     int claimAtomically(@Param("id") String id, @Param("agentId") String agentId, @Param("nowMs") long nowMs);
+
+    /** 锁住用户账户行，返回用户 ID；没有这一行时返回 null。 */
+    String lockUser(@Param("userId") String userId);
 }

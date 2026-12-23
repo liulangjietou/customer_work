@@ -6,6 +6,7 @@ const approval = {
   id: 'AP-1', refundNo: 'RF-1', sessionId: 's-1', orderId: 'order-A', amount: '299.00', reason: '商品有划痕',
   status: 'PENDING', operator: null, decisionNote: null, createdAtMs: 1789086000000, decidedAtMs: 0,
   executionStatus: 'NOT_APPLICABLE', executionFailureReason: null, executionAttempts: 0,
+  writeBackStatus: 'NONE',
 }
 const returned = {
   refundNo: 'RT-1', orderId: 'order-B', type: 'RETURN', status: 'PENDING', amount: null, reason: '尺寸不合适',
@@ -72,6 +73,18 @@ test('审批通过但未付款时显示待付款并可登记，已付款的不�
   await dialog(page).getByRole('button', { name: '确认已付款' }).click()
   await expect(dialog(page)).not.toBeVisible()
   expect(state.writes.map((item) => item.path)).toEqual(['/approvals/AP-1/confirm-execution'])
+})
+
+test('已付款但售后工单没更新时单独提示，重新同步不会再次登记付款', async ({ page }) => {
+  const state = await fixture(page)
+  state.approvals = [{ ...approval, status: 'APPROVED', executionStatus: 'EXECUTED', writeBackStatus: 'PENDING' }]
+  await page.goto('/ticket/after-sales')
+  await expect(row(page, 'order-A')).toContainText('工单待更新')
+  await expect(row(page, 'order-A').getByRole('button', { name: '登记已付款' })).toHaveCount(0)
+  await row(page, 'order-A').getByRole('button', { name: '更新工单' }).click()
+  await dialog(page).getByRole('button', { name: '重新更新' }).click()
+  await expect(dialog(page)).not.toBeVisible()
+  expect(state.writes.map((item) => item.path)).toEqual(['/approvals/AP-1/sync'])
 })
 
 test('带审批单的退款不能在售后申请里绕过审批，发票登记必须有号码', async ({ page }) => {

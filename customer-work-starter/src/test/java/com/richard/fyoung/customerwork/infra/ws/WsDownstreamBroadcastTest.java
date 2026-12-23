@@ -53,6 +53,8 @@ class WsDownstreamBroadcastTest {
         RecordingBroadcaster broadcaster = new RecordingBroadcaster();
         WsSessionRegistry registry = new WsSessionRegistry(new ObjectMapper(), broadcaster);
         Sinks.Many<String> sink = registry.registerUser("u1");
+        assertEquals(List.of("USER_TAKEOVER|default\u001fu1"), broadcaster.broadcasts, "建连要通知其他副本收尾旧连接");
+        broadcaster.broadcasts.clear();
 
         boolean pushed = registry.pushToUser("u1", frame());
 
@@ -102,6 +104,24 @@ class WsDownstreamBroadcastTest {
 
         assertEquals(afterMiss, broadcaster.broadcasts.size(),
             "处理广播来的帧时不得再次广播，否则副本之间会无限互相转发");
+    }
+
+    /**
+     * 两个副本几乎同时建连时，对方较早的接管通知会晚到：只能收尾更早的连接，不能把更新的也结束掉。
+     */
+    @Test
+    @DisplayName("晚到的接管通知不得结束更新的连接")
+    void lateTakeoverNoticeKeepsTheNewerConnection() {
+        RecordingBroadcaster broadcaster = new RecordingBroadcaster();
+        WsSessionRegistry registry = new WsSessionRegistry(new ObjectMapper(), broadcaster);
+        registry.registerUser("u1");
+        String key = broadcaster.broadcasts.get(0).substring("USER_TAKEOVER|".length());
+
+        broadcaster.delivery.get().deliver(WsDownstreamTarget.USER_TAKEOVER, key, "1000000000000:earlier");
+        assertEquals(1, registry.onlineUsers(), "对方更早建立的连接不能顶掉本副本更新的连接");
+
+        broadcaster.delivery.get().deliver(WsDownstreamTarget.USER_TAKEOVER, key, "9000000000000:later");
+        assertEquals(0, registry.onlineUsers(), "对方更新的连接应让本副本的旧连接收尾");
     }
 
     /** 单副本部署：本地没有就是真没有，如实返回 false 而不是假装成功。 */

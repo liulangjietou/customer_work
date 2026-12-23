@@ -6,6 +6,8 @@ public record BusinessOutcomeDefinitions(
     String successfulSession,
     String autoResolvedProxy,
     String handoffSession,
+    String userConfirmed,
+    String repeatQuestion,
     String csat,
     String token,
     String cost

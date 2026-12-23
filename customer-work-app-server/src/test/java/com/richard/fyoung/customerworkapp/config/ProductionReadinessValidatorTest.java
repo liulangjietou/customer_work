@@ -15,11 +15,15 @@ import java.util.Map;
 import com.richard.fyoung.customerwork.core.constant.DevDefaultCredentials;
 import com.richard.fyoung.customerwork.core.constant.KnowledgeProviders;
 import com.richard.fyoung.customerwork.data.attachment.AttachmentProperties;
+import com.richard.fyoung.customerwork.capability.approval.ApprovalExecutionHandler;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
+import com.richard.fyoung.customerwork.infra.ws.NoOpWsDownstreamBroadcaster;
+import com.richard.fyoung.customerwork.infra.ws.WsDownstreamBroadcaster;
 import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.SecurityProperties;
 import com.richard.fyoung.customerwork.safety.security.ApiKeySecretHasher;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.StandardEnvironment;
@@ -34,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /** 生产启动门禁单元测试。 */
 class ProductionReadinessValidatorTest {
@@ -119,6 +124,46 @@ class ProductionReadinessValidatorTest {
             () -> new ProductionReadinessValidator(properties, attachment).afterPropertiesSet());
 
         assertTrue(error.getMessage().contains("customer-work.rag.provider"));
+    }
+
+    /** 只配了两项多副本能力、漏掉实时消息广播时，坐席回复到不了连在其他副本的用户。 */
+    @Test
+    void singleNodeWsDownstream_shouldFailInProduction() {
+        CustomerWorkProperties properties = validProperties();
+        properties.getDistributed().setWsDownstreamMode("memory");
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(properties, validAttachmentProperties()).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.distributed.ws-downstream-mode"));
+    }
+
+    /** 配置写着 redis，但缺客户端时实际装配的是单副本实现；只看配置值会放行。 */
+    @Test
+    void configuredButNotAssembledWsDownstream_shouldFailInProduction() {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("approvalExecutionHandler", mock(ApprovalExecutionHandler.class));
+        beans.addBean("wsDownstreamBroadcaster", new NoOpWsDownstreamBroadcaster());
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(validProperties(), validAttachmentProperties(),
+                beans.getBeanProvider(ApprovalExecutionHandler.class),
+                beans.getBeanProvider(WsDownstreamBroadcaster.class)).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.distributed.ws-downstream-mode"));
+    }
+
+    /** 多租户实例没有租户码时没有可订阅的发布键。 */
+    @Test
+    void multiTenantRuntimeConfigWithoutTenantCode_shouldFailInProduction() {
+        CustomerWorkProperties properties = validProperties();
+        properties.getNacos().setRuntimeConfigEnabled(true);
+        properties.getTenant().setEnabled(true);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new ProductionReadinessValidator(properties, validAttachmentProperties()).afterPropertiesSet());
+
+        assertTrue(error.getMessage().contains("customer-work.nacos.tenant-code"));
     }
 
     /** 用户端没有确认界面，ASK 规则会让退款、转人工永远不执行。 */
@@ -336,6 +381,7 @@ class ProductionReadinessValidatorTest {
         properties.getAgentAccess().setSecret("agent-secret-with-at-least-32-characters-01");
         properties.getDistributed().setCounterMode("redis");
         properties.getDistributed().setSessionLockMode("redis");
+        properties.getDistributed().setWsDownstreamMode("redis");
         properties.getMemory().setConsentRequired(true);
         properties.getMemory().setStoreMode("jdbc");
         properties.getMemory().setConsentStoreMode("jdbc");

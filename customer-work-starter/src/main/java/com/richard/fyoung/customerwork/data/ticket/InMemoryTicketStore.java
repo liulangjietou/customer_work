@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.data.ticket;
 
+import java.util.stream.Stream;
+import java.util.function.Supplier;
 import com.richard.fyoung.customerwork.core.common.PageResult;
 
 import java.util.ArrayList;
@@ -20,9 +22,13 @@ import java.util.stream.Collectors;
  */
 public class InMemoryTicketStore implements TicketStore {
 
+    private static final int USER_LOCK_STRIPES = 64;
+
     private final ConcurrentHashMap<String, Ticket> tickets = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, List<TicketEvent>> events = new ConcurrentHashMap<>();
     private final AtomicLong eventIdSeq = new AtomicLong(0);
+    /** 分段锁：不同用户偶尔共用一把只是多等片刻，换来锁对象数量不随用户增长。 */
+    private final Object[] userLocks = Stream.generate(Object::new).limit(USER_LOCK_STRIPES).toArray();
 
     @Override
     public void save(Ticket ticket) {
@@ -63,6 +69,13 @@ public class InMemoryTicketStore implements TicketStore {
             .filter(t -> t.getUserId() != null && t.getUserId().equals(userId))
             .filter(InMemoryTicketStore::isActive)
             .max(Comparator.comparingLong(Ticket::getCreatedAtMs));
+    }
+
+    @Override
+    public <T> T withUserSessionLock(String userId, Supplier<T> action) {
+        synchronized (userLocks[Math.floorMod(userId.hashCode(), USER_LOCK_STRIPES)]) {
+            return action.get();
+        }
     }
 
     @Override

@@ -10,6 +10,7 @@ import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.HarnessProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.NacosProperties;
 import com.richard.fyoung.customerwork.infra.config.properties.SecurityProperties;
+import com.richard.fyoung.customerwork.infra.ws.WsDownstreamBroadcaster;
 import com.richard.fyoung.customerwork.safety.security.ApiKeySecretHasher;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import org.springframework.beans.factory.InitializingBean;
@@ -44,25 +45,34 @@ public class ProductionReadinessValidator implements InitializingBean {
     private final CustomerWorkProperties properties;
     private final AttachmentProperties attachmentProperties;
     private final boolean approvalExecutionHandlerConfigured;
+    private final boolean wsCrossReplica;
 
     public ProductionReadinessValidator(CustomerWorkProperties properties,
                                         AttachmentProperties attachmentProperties) {
-        this(properties, attachmentProperties, true);
+        this(properties, attachmentProperties, true, true);
     }
 
     @Autowired
     public ProductionReadinessValidator(CustomerWorkProperties properties,
                                         AttachmentProperties attachmentProperties,
-                                        ObjectProvider<ApprovalExecutionHandler> handlerProvider) {
-        this(properties, attachmentProperties, handlerProvider.getIfAvailable() != null);
+                                        ObjectProvider<ApprovalExecutionHandler> handlerProvider,
+                                        ObjectProvider<WsDownstreamBroadcaster> broadcasterProvider) {
+        this(properties, attachmentProperties, handlerProvider.getIfAvailable() != null,
+            crossReplica(broadcasterProvider.getIfAvailable()));
     }
 
     private ProductionReadinessValidator(CustomerWorkProperties properties,
                                          AttachmentProperties attachmentProperties,
-                                         boolean approvalExecutionHandlerConfigured) {
+                                         boolean approvalExecutionHandlerConfigured,
+                                         boolean wsCrossReplica) {
         this.properties = properties;
         this.attachmentProperties = attachmentProperties;
         this.approvalExecutionHandlerConfigured = approvalExecutionHandlerConfigured;
+        this.wsCrossReplica = wsCrossReplica;
+    }
+
+    private static boolean crossReplica(WsDownstreamBroadcaster broadcaster) {
+        return broadcaster != null && broadcaster.crossReplica();
     }
 
     @Override
@@ -132,6 +142,9 @@ public class ProductionReadinessValidator implements InitializingBean {
             StoreModes.isRedis(properties.getDistributed().getCounterMode()));
         require(violations, "customer-work.distributed.session-lock-mode",
             StoreModes.isRedis(properties.getDistributed().getSessionLockMode()));
+        // 配置写了 redis 但缺客户端时会退回单副本实现，所以还要核对实际装配出来的对象
+        require(violations, "customer-work.distributed.ws-downstream-mode",
+            StoreModes.isRedis(properties.getDistributed().getWsDownstreamMode()) && wsCrossReplica);
     }
 
     private void validateStorage(List<String> violations) {
@@ -225,6 +238,10 @@ public class ProductionReadinessValidator implements InitializingBean {
         requireText(violations, "customer-work.nacos.runtime-config-data-id", nacos.getRuntimeConfigDataId());
         require(violations, "customer-work.nacos.runtime-config-subscribe-retry-ms",
             nacos.getRuntimeConfigSubscribeRetryMs() > 0L);
+        // 多租户实例没有租户码就没有可订阅的发布键，配置永远不会热更新
+        require(violations, "customer-work.nacos.tenant-code",
+            nacos.effectiveTenantCode() == null ? !properties.getTenant().isEnabled()
+                : TenantContext.isValidTenantId(nacos.effectiveTenantCode()));
         requireText(violations, "customer-work.nacos.username", nacos.getUsername());
         require(violations, "customer-work.nacos.password",
             isProductionSecret(nacos.getPassword()) && !"nacos".equals(nacos.getPassword()));

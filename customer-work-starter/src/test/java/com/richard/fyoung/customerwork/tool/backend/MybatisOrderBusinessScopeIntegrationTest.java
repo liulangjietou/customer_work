@@ -198,6 +198,48 @@ class MybatisOrderBusinessScopeIntegrationTest {
         assertEquals(status, jdbc.queryForObject("SELECT status FROM cw_order WHERE order_id=?", String.class, OWN_ORDER));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {OrderStatuses.SHIPPED, OrderStatuses.RECEIVED, OrderStatuses.CANCELLED, OrderStatuses.REFUNDED})
+    void shippedOrTerminalOrdersCannotChangeAddressBySelfService(String status) {
+        jdbc.update("UPDATE cw_order SET status=? WHERE order_id=?", status, OWN_ORDER);
+        var before = snapshot();
+        RuntimeException rejected = assertThrows(RuntimeException.class,
+            () -> asIdentity(OWNER, () -> backend.modifyAddress(OWN_ORDER, NEW_ADDRESS).block(TIMEOUT)));
+        assertTrue(rejected.getMessage().contains(status), rejected.getMessage());
+        assertEquals(before, snapshot());
+        assertTrue(nativeCall(Operation.ADDRESS, OWN_ORDER).contains("地址未变更"), "模型必须看到没有改成");
+    }
+
+    /** 改址提交成功后订单随即发货，用户再点一次：地址本来就是新的，不该报错。 */
+    @Test
+    void repeatedAddressAfterShipmentIsStillConfirmed() {
+        asIdentity(OWNER, () -> backend.modifyAddress(OWN_ORDER, NEW_ADDRESS).block(TIMEOUT));
+        jdbc.update("UPDATE cw_order SET status=? WHERE order_id=?", OrderStatuses.SHIPPED, OWN_ORDER);
+        assertNotNull(asIdentity(OWNER, () -> backend.modifyAddress(OWN_ORDER, NEW_ADDRESS).block(TIMEOUT)));
+    }
+
+    /** 发货事务先拿到行锁，改址排队等待；发货提交后改址必须看到新状态并被拒绝。 */
+    @Test
+    void concurrentShipmentWinsOverAddressChange() throws Exception {
+        var worker = Executors.newSingleThreadExecutor();
+        try (var shipping = java.sql.DriverManager.getConnection(url(database), MYSQL_USER, MYSQL_PASSWORD)) {
+            shipping.setAutoCommit(false);
+            try (var statement = shipping.prepareStatement("UPDATE cw_order SET status=? WHERE order_id=?")) {
+                statement.setString(1, OrderStatuses.SHIPPED);
+                statement.setString(2, OWN_ORDER);
+                statement.executeUpdate();
+            }
+            var change = worker.submit(() -> asIdentity(OWNER,
+                () -> backend.modifyAddress(OWN_ORDER, NEW_ADDRESS).block(TIMEOUT)));
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> change.get(500, TimeUnit.MILLISECONDS));
+            shipping.commit();
+            assertThrows(java.util.concurrent.ExecutionException.class, () -> change.get(10, TimeUnit.SECONDS));
+        } finally {
+            worker.shutdownNow();
+        }
+        assertEquals("原地址", jdbc.queryForObject("SELECT receiver_addr FROM cw_order WHERE order_id=?", String.class, OWN_ORDER));
+    }
+
     @Test
     void repeatedAddressIsSuccessfulWhenDriverReportsChangedRowsOnly() {
         var changedRows = new org.springframework.jdbc.datasource.DriverManagerDataSource(

@@ -1,5 +1,7 @@
 package com.richard.fyoung.customeradmin.eval.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.Set;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.eval.config.EvalGateway;
@@ -41,6 +43,15 @@ class EvalRunDatasetEvidenceTest {
         BizException omitted = assertThrows(BizException.class, () -> service.requireExecutedCase(
             run(snapshot, EvalType.INTENT, 2, 2, 1, List.of("another")), EvalType.INTENT, "omitted"));
         assertTrue(omitted.getMessage().contains("目标回归用例未进入本次评测"));
+    }
+
+    /** 发布门禁据此核对关键用例：参评名单取自运行快照，失败的用例也算参评过。 */
+    @Test
+    void executedCaseIdsComeFromTheRunSnapshotIncludingFailedCases() {
+        EvalDatasetSnapshot snapshot = snapshot(EvalType.INTENT, 2, CASES);
+
+        assertEquals(Set.of("target", "another"), service(Optional.of(snapshot)).executedCaseIds(
+            run(snapshot, EvalType.INTENT, 2, 2, 1, List.of("another")), EvalType.INTENT));
     }
 
     @Test

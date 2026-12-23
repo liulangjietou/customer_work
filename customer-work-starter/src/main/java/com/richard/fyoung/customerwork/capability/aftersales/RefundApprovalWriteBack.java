@@ -22,7 +22,6 @@ public class RefundApprovalWriteBack implements ApprovalDecisionListener {
 
     private static final Logger log = LoggerFactory.getLogger(RefundApprovalWriteBack.class);
     private static final String CODE_MISSING = "AFTERSALES-WRITEBACK-ORDER-MISSING";
-    private static final String CODE_COMPLETE = "AFTERSALES-WRITEBACK-COMPLETE-SKIPPED";
     private static final String NOTE_AUTO_PAID = "退款执行成功";
     private static final String NOTE_MANUAL_PAID = "人工登记款项已付出";
 
@@ -63,9 +62,19 @@ public class RefundApprovalWriteBack implements ApprovalDecisionListener {
             return;
         }
         String note = PendingApprovalService.SYSTEM_OPERATOR.equals(operator) ? NOTE_AUTO_PAID : NOTE_MANUAL_PAID;
-        if (!transition(mapper, request, AfterSalesStatuses.APPROVED, AfterSalesStatuses.COMPLETED, operator, note)) {
-            log.error("refund order completion skipped, errorCode={}, approvalId={}, refundNo={}",
-                CODE_COMPLETE, request.getId(), request.getRefundNo());
+        if (transition(mapper, request, AfterSalesStatuses.APPROVED, AfterSalesStatuses.COMPLETED, operator, note)) {
+            return;
+        }
+        RefundDO current = mapper.selectById(request.getRefundNo());
+        if (current == null) {
+            // 工单已被清理，没有可同步的对象；继续保持待同步只会一直告警。
+            log.error("refund order completion skipped, refund order missing, errorCode={}, approvalId={}, refundNo={}",
+                CODE_MISSING, request.getId(), request.getRefundNo());
+            return;
+        }
+        if (!AfterSalesStatuses.COMPLETED.equals(current.getStatus())) {
+            throw new IllegalStateException("refund order status does not match the executed payout: refundNo="
+                + request.getRefundNo() + ", status=" + current.getStatus());
         }
     }
 

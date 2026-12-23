@@ -20,6 +20,8 @@ public class BusinessOutcomeAggregateRow {
     private Long csatRespondedSessions;
     private Long csatSatisfiedSessions;
     private BigDecimal averageCsat;
+    private Long confirmRequestedSessions;
+    private Long userConfirmedSessions;
     private Long modelSegmentCount;
     private Long settledCostSegmentCount;
     private Long unsettledCostSegmentCount;

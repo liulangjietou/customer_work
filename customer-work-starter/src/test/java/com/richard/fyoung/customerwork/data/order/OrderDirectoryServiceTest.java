@@ -108,6 +108,20 @@ class OrderDirectoryServiceTest {
         assertEquals("新地址-测试路 1 号", orderMapper.selectById(ORDER_PENDING).getReceiverAddr());
     }
 
+    /** 坐席可登记已发货订单的改派地址，但签收、取消、退款之后同样不能改。 */
+    @Test
+    void modifyAddress_byAgent_shouldAllowShippedAndRejectFinishedOrders() {
+        assertEquals(OrderMutationResult.OK, service.modifyAddress(ORDER_SHIPPED, "改派地址"));
+
+        for (String status : new String[] {OrderStatuses.RECEIVED, OrderStatuses.CANCELLED, OrderStatuses.REFUNDED}) {
+            OrderDO order = orderMapper.selectById(ORDER_SHIPPED);
+            order.setStatus(status);
+            orderMapper.updateById(order);
+            assertEquals(OrderMutationResult.STATE_CONFLICT, service.modifyAddress(ORDER_SHIPPED, "不该写入"), status);
+            assertEquals("改派地址", orderMapper.selectById(ORDER_SHIPPED).getReceiverAddr());
+        }
+    }
+
     @Test
     void modifyAddress_unknown_shouldReturnNotFound() {
         assertEquals(OrderMutationResult.NOT_FOUND, service.modifyAddress("ODT-NO-SUCH", "x"));

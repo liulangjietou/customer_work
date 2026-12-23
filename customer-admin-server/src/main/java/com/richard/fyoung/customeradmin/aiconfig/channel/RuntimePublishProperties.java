@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.aiconfig.channel;
 
+import com.richard.fyoung.customerwork.safety.tenant.TenantScopedDataIds;
 import com.richard.fyoung.customeradmin.aiconfig.channel.publish.RuntimeAckIdentity;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -93,6 +94,11 @@ public class RuntimePublishProperties {
          * 多网卡 / 容器场景可显式指定可达 IP。
          */
         private String instanceIp;
+
+        /** 某租户发布任务的目标 dataId；关闭多租户时全平台共用基础 dataId。 */
+        public String publishDataId(boolean tenantEnabled, String tenantId) {
+            return tenantEnabled ? TenantScopedDataIds.of(dataId, tenantId) : dataId;
+        }
     }
 
     /** 当前发布签名 key；消费端可在轮换窗口同时配置多个可信 keyId。 */

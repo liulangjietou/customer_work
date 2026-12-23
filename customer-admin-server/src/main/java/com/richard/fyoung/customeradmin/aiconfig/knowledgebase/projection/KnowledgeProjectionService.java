@@ -1,5 +1,8 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.projection;
 
+import com.richard.fyoung.customerwork.data.knowledge.vector.MybatisVectorStore;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgePublishCheckVO;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.domain.KnowledgeCapacityLevel;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.domain.KnowledgeAclMode;
@@ -54,6 +57,7 @@ public class KnowledgeProjectionService {
     private static final Logger log = LoggerFactory.getLogger(KnowledgeProjectionService.class);
     private static final String PRIVATE_ACL = "PRIVATE";
     private static final int DOCUMENT_ACTIVE = 0;
+    private static final int CHUNK_BATCH_SIZE = 500;
     private final KnowledgeProjectionGatewayProvider gatewayProvider;
     private final KnowledgeProjectionAccessGuard accessGuard;
     private final AiKnowledgeBaseVersionMapper versionMapper;
@@ -89,12 +93,7 @@ public class KnowledgeProjectionService {
     public KnowledgeProjectionResult project(Long knowledgeBaseId, Long versionId) {
         // 必须先做锁定当前读；锁之前读取文档会在 REPEATABLE READ 下留下旧权限快照。
         AiKnowledgeBase knowledgeBase = accessGuard.lockActive(knowledgeBaseId);
-        String tenant = TenantContext.require();
-        AiKnowledgeBaseVersion version = versionMapper.selectById(versionId);
-        if (version == null || !Objects.equals(version.getKnowledgeBaseId(), knowledgeBaseId)
-            || !TenantContext.sameTenant(tenant, version.getTenantId())) {
-            throw new BizException(ResultCode.RESOURCE_NOT_FOUND, "知识库版本不存在: " + versionId);
-        }
+        AiKnowledgeBaseVersion version = requireVersion(knowledgeBaseId, versionId);
         KnowledgeProjectionGateway gateway = gatewayProvider.get();
         long now = System.currentTimeMillis();
         gateway.versionMapper().blockByVersion(versionId, now);
@@ -103,35 +102,42 @@ public class KnowledgeProjectionService {
         int skippedNoVector = 0;
         int publicChunks = 0;
         Integer dimensions = null;
-        for (AiKnowledgeDocumentChunk source : data.chunks()) {
-            float[] vector = parseVector(source);
-            if (vector.length == 0) {
-                skippedNoVector++;
-                continue;
+        long afterId = 0L;
+        List<AiKnowledgeDocumentChunk> batch = loadChunks(data, afterId);
+        while (!batch.isEmpty()) {
+            for (AiKnowledgeDocumentChunk source : batch) {
+                afterId = Math.max(afterId, source.getId());
+                float[] vector = parseVector(source);
+                if (vector.length == 0) {
+                    skippedNoVector++;
+                    continue;
+                }
+                if (dimensions == null) dimensions = vector.length;
+                AiKnowledgeBaseVersionDocument member = data.members().get(source.getDocumentRevisionId());
+                AiKnowledgeDocumentRevision revision = data.revisions().get(source.getDocumentRevisionId());
+                KnowledgeChunkDO target = new KnowledgeChunkDO();
+                target.setKbVersionId(versionId);
+                target.setDocRevisionId(source.getDocumentRevisionId());
+                target.setChunkIndex(source.getChunkIndex());
+                target.setContent(source.getContent());
+                target.setEmbedding(VectorCodec.encode(vector));
+                target.setDimensions(vector.length);
+                boolean readable = publiclyReadable(knowledgeBase, version, member, revision, data)
+                    && TenantContext.sameTenant(version.getTenantId(), source.getTenantId());
+                target.setAclMode(readable ? KnowledgeAclMode.PUBLIC.name() : PRIVATE_ACL);
+                target.setExternalId(member == null ? null : member.getExternalId());
+                target.setDocumentTitle(revision == null ? null : revision.getTitle());
+                target.setSourceVersion(revision == null ? null : revision.getSourceVersion());
+                target.setCreatedAtMs(now);
+                target.setUpdatedAtMs(now);
+                gateway.chunkMapper().upsertProjection(target);
+                if (target.getId() == null || target.getId() <= 0) {
+                    throw new IllegalStateException("knowledge projection did not return a stable chunk id");
+                }
+                retainedIds.add(target.getId());
+                if (readable) publicChunks++;
             }
-            if (dimensions == null) dimensions = vector.length;
-            AiKnowledgeBaseVersionDocument member = data.members().get(source.getDocumentRevisionId());
-            AiKnowledgeDocumentRevision revision = data.revisions().get(source.getDocumentRevisionId());
-            KnowledgeChunkDO target = new KnowledgeChunkDO();
-            target.setKbVersionId(versionId);
-            target.setDocRevisionId(source.getDocumentRevisionId());
-            target.setChunkIndex(source.getChunkIndex());
-            target.setContent(source.getContent());
-            target.setEmbedding(VectorCodec.encode(vector));
-            target.setDimensions(vector.length);
-            boolean readable = publiclyReadable(knowledgeBase, version, member, revision, source, data);
-            target.setAclMode(readable ? KnowledgeAclMode.PUBLIC.name() : PRIVATE_ACL);
-            target.setExternalId(member == null ? null : member.getExternalId());
-            target.setDocumentTitle(revision == null ? null : revision.getTitle());
-            target.setSourceVersion(revision == null ? null : revision.getSourceVersion());
-            target.setCreatedAtMs(now);
-            target.setUpdatedAtMs(now);
-            gateway.chunkMapper().upsertProjection(target);
-            if (target.getId() == null || target.getId() <= 0) {
-                throw new IllegalStateException("knowledge projection did not return a stable chunk id");
-            }
-            retainedIds.add(target.getId());
-            if (readable) publicChunks++;
+            batch = batch.size() < CHUNK_BATCH_SIZE ? List.of() : loadChunks(data, afterId);
         }
         gateway.chunkMapper().deleteVersionChunksExcept(versionId, retainedIds);
         upsertVersion(gateway, knowledgeBase, version, dimensions, retainedIds.size(), now);
@@ -142,6 +148,30 @@ public class KnowledgeProjectionService {
         log.info("knowledge projection done: kbId={} versionId={} chunks={} publicChunks={} dimensions={}",
             knowledgeBaseId, versionId, retainedIds.size(), publicChunks, dimensions);
         return new KnowledgeProjectionResult(retainedIds.size(), publicChunks, skippedNoVector);
+    }
+
+    /** 发布前核对该版本的可检索分片量；只读后台库，与发布时使用同一套公开范围判定。 */
+    public KnowledgePublishCheckVO publishCheck(Long knowledgeBaseId, Long versionId) {
+        AiKnowledgeBase knowledgeBase = accessGuard.requireActive(knowledgeBaseId);
+        AiKnowledgeBaseVersion version = requireVersion(knowledgeBaseId, versionId);
+        ProjectionData data = load(versionId);
+        List<Long> readable = data.members().values().stream()
+            .filter(member -> publiclyReadable(knowledgeBase, version, member,
+                data.revisions().get(member.getDocumentRevisionId()), data))
+            .map(AiKnowledgeBaseVersionDocument::getDocumentRevisionId).toList();
+        long count = readable.isEmpty() ? 0 : chunkMapper.selectCount(new QueryWrapper<AiKnowledgeDocumentChunk>()
+            .eq("tenant_id", version.getTenantId()).in("document_revision_id", readable));
+        return new KnowledgePublishCheckVO(count, MybatisVectorStore.MAX_SCANNED_CHUNKS,
+            KnowledgeCapacityLevel.of(count, MybatisVectorStore.MAX_SCANNED_CHUNKS));
+    }
+
+    private AiKnowledgeBaseVersion requireVersion(Long knowledgeBaseId, Long versionId) {
+        AiKnowledgeBaseVersion version = versionMapper.selectById(versionId);
+        if (version == null || !Objects.equals(version.getKnowledgeBaseId(), knowledgeBaseId)
+            || !TenantContext.sameTenant(TenantContext.require(), version.getTenantId())) {
+            throw new BizException(ResultCode.RESOURCE_NOT_FOUND, "知识库版本不存在: " + versionId);
+        }
+        return version;
     }
 
     /** 该知识库各版本在客服端库的发布状态；客服端库不可达时抛出，不能当成“未发布”。 */
@@ -186,7 +216,7 @@ public class KnowledgeProjectionService {
     private ProjectionData load(Long versionId) {
         List<AiKnowledgeBaseVersionDocument> members = memberMapper.selectList(
             new QueryWrapper<AiKnowledgeBaseVersionDocument>().eq("knowledge_base_version_id", versionId));
-        if (members.isEmpty()) return new ProjectionData(List.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        if (members.isEmpty()) return new ProjectionData(Map.of(), Map.of(), Map.of(), Map.of());
         Map<Long, AiKnowledgeBaseVersionDocument> byRevision = members.stream().collect(Collectors.toMap(
             AiKnowledgeBaseVersionDocument::getDocumentRevisionId, Function.identity()));
         Map<Long, AiKnowledgeDocumentRevision> revisions = new HashMap<>(revisionMapper.selectBatchIds(byRevision.keySet())
@@ -205,18 +235,23 @@ public class KnowledgeProjectionService {
             .filter(Objects::nonNull).distinct().toList();
         Map<Long, AiKnowledgeSource> sources = sourceIds.isEmpty() ? Map.of()
             : sourceMapper.selectBatchIds(sourceIds).stream().collect(Collectors.toMap(AiKnowledgeSource::getId, Function.identity()));
-        List<AiKnowledgeDocumentChunk> chunks = chunkMapper.selectList(new QueryWrapper<AiKnowledgeDocumentChunk>()
-            .in("document_revision_id", byRevision.keySet()).orderByAsc("document_revision_id", "chunk_index"));
-        return new ProjectionData(chunks, byRevision, revisions, documents, sources);
+        return new ProjectionData(byRevision, revisions, documents, sources);
+    }
+
+    /** 分批读取分片：正文与向量都很大，整版一次读入会让发布大文档集时内存冲高。 */
+    private List<AiKnowledgeDocumentChunk> loadChunks(ProjectionData data, long afterId) {
+        if (data.members().isEmpty()) return List.of();
+        return chunkMapper.selectList(new QueryWrapper<AiKnowledgeDocumentChunk>()
+            .in("document_revision_id", data.members().keySet()).gt("id", afterId)
+            .orderByAsc("id").last("LIMIT " + CHUNK_BATCH_SIZE));
     }
 
     private boolean publiclyReadable(AiKnowledgeBase base, AiKnowledgeBaseVersion version,
                                       AiKnowledgeBaseVersionDocument member, AiKnowledgeDocumentRevision historical,
-                                      AiKnowledgeDocumentChunk chunk, ProjectionData data) {
+                                      ProjectionData data) {
         String tenant = version.getTenantId();
         if (!Integer.valueOf(StatusFlags.ENABLED).equals(base.getStatus()) || member == null || historical == null
             || !TenantContext.sameTenant(tenant, member.getTenantId())
-            || !TenantContext.sameTenant(tenant, chunk.getTenantId())
             || !Objects.equals(version.getId(), member.getKnowledgeBaseVersionId())
             || !Objects.equals(member.getDocumentRevisionId(), historical.getId())
             || !Objects.equals(member.getSourceId(), historical.getSourceId())
@@ -243,8 +278,7 @@ public class KnowledgeProjectionService {
             && KnowledgeAclMode.PUBLIC.name().equals(revision.getAclMode()) && revision.getContent() != null;
     }
 
-    private record ProjectionData(List<AiKnowledgeDocumentChunk> chunks,
-                                  Map<Long, AiKnowledgeBaseVersionDocument> members,
+    private record ProjectionData(Map<Long, AiKnowledgeBaseVersionDocument> members,
                                   Map<Long, AiKnowledgeDocumentRevision> revisions,
                                   Map<Long, AiKnowledgeDocument> documents,
                                   Map<Long, AiKnowledgeSource> sources) { }

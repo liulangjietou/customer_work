@@ -51,16 +51,18 @@ public class MybatisOrderBackend implements OrderBackend {
         });
     }
 
-    /** 改址与归属检查在同一条 UPDATE 完成；沿用现有改址状态契约。 */
+    /** 仅未发货的自有订单可自助改址；归属与状态条件都参与 UPDATE，不覆盖并发发货。 */
     @Override
     public Mono<String> modifyAddress(String orderId, String newAddress) {
         return execute(orderId, ERROR_ADDRESS, identity -> {
-            int affected = orderMapper.modifyAddressForOwner(identity.tenantId(), identity.subjectId(), orderId, newAddress);
+            int affected = orderMapper.modifyAddressForOwner(identity.tenantId(), identity.subjectId(), orderId,
+                newAddress, OrderStatuses.ADDRESS_EDITABLE_BY_USER);
             if (affected != 1) {
-                // 驱动可配置为只报告实际变更行；重复提交同一地址仍按当前自有订单事实确认。
+                // 重复提交与状态冲突都是零行：地址已经一致的算成功，其余如实说明为什么不能改。
                 OrderDO current = requireOwnedOrder(identity, orderId);
                 if (!Objects.equals(current.getReceiverAddr(), newAddress)) {
-                    throw new IllegalStateException("订单地址未更新，请重新核对订单状态。");
+                    throw new IllegalStateException("订单 " + orderId + " 当前状态为「" + current.getStatus()
+                        + "」，不能自助修改收货地址，地址未变更；如已发货，需联系承运方或转人工处理。");
                 }
             }
             return "订单 " + orderId + " 收货地址已更新为「" + newAddress + "」。";

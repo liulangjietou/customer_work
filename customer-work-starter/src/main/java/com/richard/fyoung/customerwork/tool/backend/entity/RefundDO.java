@@ -40,6 +40,9 @@ public class RefundDO {
     /** 换货目标规格。 */
     private String newSpec;
 
+    /** 业务请求号：仅退款申请待处理期间有值，用于识别重试；有结论后清空。 */
+    private String requestNo;
+
     /** 创建时间戳（毫秒）。 */
     private long createdAtMs;
 

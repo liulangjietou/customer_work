@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.data.chatlog;
 
+import com.richard.fyoung.customerwork.data.ticket.TicketActorType;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,6 +18,13 @@ public interface ChatMessageStore {
 
     /** 按业务消息号精确查询，供下级资源归属校验。 */
     Optional<ChatMessage> findByMessageId(String messageId);
+
+    /**
+     * 查会话内某一方最近发出的一条消息，不受中间穿插了多少其他消息影响。
+     *
+     * @param beforeId 只看 id 小于该值的消息；{@code null} 表示从最新开始找
+     */
+    Optional<ChatMessage> findLatest(String sessionId, TicketActorType senderType, Long beforeId);
 
     /**
      * 查会话历史（游标翻页）。

@@ -10,6 +10,7 @@ import com.richard.fyoung.customeradmin.tenant.access.mapper.TenantAccessPublish
 import com.richard.fyoung.customeradmin.aiconfig.channel.RuntimePublishProperties;
 import com.richard.fyoung.customerwork.safety.tenant.CrossTenantOperations;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
+import com.richard.fyoung.customerwork.safety.tenant.TenantScopedDataIds;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -166,10 +167,7 @@ public class TenantAccessPublishTaskService {
     }
 
     private String dataIdFor(String tenantId) {
-        if (!TenantContext.isValidTenantId(tenantId)) {
-            throw new IllegalArgumentException("tenantId format is invalid");
-        }
-        return properties.getDataId() + "-tenant-" + TenantContext.canonicalizeTenantId(tenantId);
+        return TenantScopedDataIds.of(properties.getDataId(), tenantId);
     }
 
     private void requireLease(int changed, String taskId) {

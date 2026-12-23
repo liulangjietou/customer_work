@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.improvement.service;
 
+import com.richard.fyoung.customeradmin.improvement.mapper.ImprovementSignalMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.agent.entity.AiAgent;
@@ -69,6 +70,9 @@ import java.util.UUID;
 @Service
 public class ImprovementCaseService {
 
+    /** 检索留痕的状态：出错的检索不代表知识缺失，不计入样本。 */
+    private static final List<String> COMPLETED_RETRIEVALS = List.of("HIT", "MISS");
+    private static final List<String> MISSED_RETRIEVALS = List.of("MISS");
     private static final String ARTIFACT_TYPE = "AGENT_RUNTIME";
     private static final long NO_ACTION_AT = Long.MAX_VALUE;
     private static final int MAX_ERROR_LENGTH = 1000;
@@ -642,7 +646,6 @@ public class ImprovementCaseService {
             if (!StringUtils.hasText(task.getRevision())) {
                 throw new IllegalStateException("applied runtime publish task revision is missing");
             }
-            row.setBaselineSignalCount(currentSignalCount(row));
             row.setPublishedAtMs(now);
             row.setObservationStartedAtMs(now);
             row.setObservationEndsAtMs(now + Math.max(1000L, properties.getObservationWindowMs()));
@@ -675,13 +678,17 @@ public class ImprovementCaseService {
         }
     }
 
+    /**
+     * 判断上线后是否还在复发。
+     *
+     * <p>曝光与复发取自同一批调用：同租户、同问题、新版本、窗口内的真实对话。窗口起止与阈值在发布生效时
+     * 已写入本行，之后的流量、旧版本收到的反馈和扫描早晚都不改变结论；样本不够时只给“无法下结论”。</p>
+     */
     private void observe(AgentImprovementCase row) {
         long now = System.currentTimeMillis();
-        long end = Math.min(now + 1, row.getObservationEndsAtMs() + 1);
-        ImprovementSignalGateway gateway = signalGatewayProvider.get();
-        long calls = gateway.signalMapper().exposureCalls(row.getTenantId(), row.getPublishRevision(),
-            row.getObservationStartedAtMs(), end);
-        long signals = Math.max(0L, currentSignalCount(row) - value(row.getBaselineSignalCount()));
+        ObservedEffect effect = observedEffect(row);
+        long calls = effect.exposures();
+        long signals = effect.recurrences();
         row.setObservedCalls(calls);
         row.setObservedSignals(signals);
         row.setLastObservedAtMs(now);
@@ -705,11 +712,24 @@ public class ImprovementCaseService {
         row.setNextActionAtMs(now + Math.max(1000L, properties.getScanIntervalMs()));
     }
 
-    private long currentSignalCount(AgentImprovementCase row) {
-        ImprovementSignalGateway gateway = signalGatewayProvider.get();
-        return ImprovementSourceType.KNOWLEDGE_GAP.name().equals(row.getSourceType())
-            ? gateway.signalMapper().knowledgeGapSignalCount(row.getTenantId(), row.getSignalHash())
-            : gateway.signalMapper().badcaseSignalCount(row.getTenantId(), row.getSignalHash());
+    private ObservedEffect observedEffect(AgentImprovementCase row) {
+        ImprovementSignalMapper mapper = signalGatewayProvider.get().signalMapper();
+        String tenant = row.getTenantId();
+        String hash = row.getSignalHash();
+        String revision = row.getPublishRevision();
+        long start = row.getObservationStartedAtMs();
+        long end = row.getObservationEndsAtMs();
+        if (ImprovementSourceType.KNOWLEDGE_GAP.name().equals(row.getSourceType())) {
+            return new ObservedEffect(
+                mapper.knowledgeRetrievals(tenant, hash, revision, start, end, COMPLETED_RETRIEVALS),
+                mapper.knowledgeRetrievals(tenant, hash, revision, start, end, MISSED_RETRIEVALS));
+        }
+        return new ObservedEffect(mapper.badcaseExposures(tenant, hash, revision, start, end),
+            mapper.badcaseRecurrences(tenant, hash, revision, start, end));
+    }
+
+    /** 观察窗口内可归因到新版本的样本：目标问题被回答的次数，以及其中再次出问题的次数。 */
+    private record ObservedEffect(long exposures, long recurrences) {
     }
 
     private ImprovementSourceFact requireSource(ImprovementSourceType type, String sourceKey) {
@@ -795,7 +815,6 @@ public class ImprovementCaseService {
         row.setPublishRevision(null);
         row.setPublishStatus(null);
         row.setPublishedAtMs(null);
-        row.setBaselineSignalCount(null);
         row.setObservationStartedAtMs(null);
         row.setObservationEndsAtMs(null);
         row.setMinExposureCalls(null);

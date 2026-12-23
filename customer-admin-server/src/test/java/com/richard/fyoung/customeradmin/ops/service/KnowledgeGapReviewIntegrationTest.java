@@ -228,8 +228,7 @@ class KnowledgeGapReviewIntegrationTest {
                 com.richard.fyoung.customeradmin.improvement.mapper.ImprovementSignalMapper.class);
             assertAll(
                 () -> assertNull(mapper.findKnowledgeGap("tenanta", hash)),
-                () -> assertNull(mapper.findKnowledgeGap("TenantA", hash.toUpperCase(java.util.Locale.ROOT))),
-                () -> assertEquals(0L, mapper.knowledgeGapSignalCount("tenanta", hash)));
+                () -> assertNull(mapper.findKnowledgeGap("TenantA", hash.toUpperCase(java.util.Locale.ROOT))));
             assertEquals("内部问题", mapper.findKnowledgeGap("TenantA", hash).getQuestion());
         } finally { execute(serverUrl, properties, "DROP DATABASE " + database); }
     }

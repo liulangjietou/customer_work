@@ -5,9 +5,9 @@
     <!-- 归属校验与插入同一条 SQL，订单已删除或归属变化时不产生孤立申请。 -->
     <insert id="insertForOwner">
         INSERT INTO cw_refund
-            (tenant_id, refund_no, order_id, type, status, amount, reason, new_spec, created_at_ms)
+            (tenant_id, refund_no, order_id, type, status, amount, reason, new_spec, request_no, created_at_ms)
         SELECT #{record.tenantId}, #{record.refundNo}, o.order_id, #{record.type}, #{record.status},
-               #{record.amount}, #{record.reason}, #{record.newSpec}, #{record.createdAtMs}
+               #{record.amount}, #{record.reason}, #{record.newSpec}, #{record.requestNo}, #{record.createdAtMs}
         FROM cw_order o
         WHERE o.tenant_id = #{record.tenantId}
           AND CAST(o.user_id AS BINARY) = CAST(#{userId} AS BINARY) AND o.order_id = #{record.orderId}
@@ -45,9 +45,10 @@
         WHERE r.tenant_id = #{tenantId} AND r.status = 'PENDING' AND a.id IS NULL
     </select>
 
+    <!-- 离开待处理后释放请求号：客户可以用同样的内容重新申请。 -->
     <update id="transition">
         UPDATE cw_refund
-        SET status = #{to}, operator = #{operator}, handle_note = #{note}, handled_at_ms = #{handledAtMs}
+        SET status = #{to}, request_no = NULL, operator = #{operator}, handle_note = #{note}, handled_at_ms = #{handledAtMs}
         WHERE tenant_id = #{tenantId} AND refund_no = #{refundNo} AND status = #{from}
     </update>
 </mapper>

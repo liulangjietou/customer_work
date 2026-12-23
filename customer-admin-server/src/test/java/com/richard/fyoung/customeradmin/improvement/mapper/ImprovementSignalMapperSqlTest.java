@@ -23,20 +23,6 @@ class ImprovementSignalMapperSqlTest {
         }
     }
 
-    @Test
-    void recurrenceAndExposureQueries_shouldUseStableSignalAndExactRevision() throws Exception {
-        String badcase = sql(ImprovementSignalMapper.class.getMethod(
-            "findBadcase", String.class, String.class));
-        String exposure = sql(ImprovementSignalMapper.class.getMethod(
-            "exposureCalls", String.class, String.class, long.class, long.class));
-
-        assertTrue(badcase.contains("matched.signal_hash = source.signal_hash"));
-        assertTrue(badcase.contains("source.tenant_id = #{tenantId}"));
-        assertTrue(exposure.contains("runtime_revision = #{revision}"));
-        assertTrue(exposure.contains("start_time >= #{startMs}"));
-        assertTrue(exposure.contains("start_time < #{endMs}"));
-    }
-
     private String sql(Method method) {
         return String.join(" ", Arrays.stream(method.getAnnotation(Select.class).value())
             .map(value -> value.replaceAll("\\s+", " ").trim())

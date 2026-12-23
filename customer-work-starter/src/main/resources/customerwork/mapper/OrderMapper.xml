@@ -9,6 +9,9 @@
     <sql id="cancellablePredicate">
         status IN <foreach collection="cancellable" item="state" open="(" separator="," close=")">#{state}</foreach>
     </sql>
+    <sql id="addressEditablePredicate">
+        status IN <foreach collection="editable" item="state" open="(" separator="," close=")">#{state}</foreach>
+    </sql>
 
     <select id="findOwned" resultType="com.richard.fyoung.customerwork.tool.backend.entity.OrderDO">
         SELECT order_id, user_id, product_id, product_name, amount, status,
@@ -16,7 +19,8 @@
         FROM cw_order WHERE <include refid="ownerPredicate" />
     </select>
     <update id="modifyAddressForOwner">
-        UPDATE cw_order SET receiver_addr = #{address} WHERE <include refid="ownerPredicate" />
+        UPDATE cw_order SET receiver_addr = #{address}
+        WHERE <include refid="ownerPredicate" /> AND <include refid="addressEditablePredicate" />
     </update>
     <update id="cancelForOwner">
         UPDATE cw_order SET status = #{cancelled}
@@ -48,7 +52,8 @@
         WHERE o.tenant_id = #{tenantId} AND o.order_id = #{orderId}
     </select>
     <update id="modifyAddressForAgent">
-        UPDATE cw_order SET receiver_addr = #{address} WHERE tenant_id = #{tenantId} AND order_id = #{orderId}
+        UPDATE cw_order SET receiver_addr = #{address}
+        WHERE tenant_id = #{tenantId} AND order_id = #{orderId} AND <include refid="addressEditablePredicate" />
     </update>
     <update id="cancelForAgent">
         UPDATE cw_order SET status = #{cancelled}

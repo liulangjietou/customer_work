@@ -32,6 +32,8 @@ public record WsFrame(String type, Object data) {
     public static final String TYPE_TICKET_NEW = "ticket_new";
     /** 新的售后待办或待办超时（广播给坐席）。 */
     public static final String TYPE_AFTER_SALES_PENDING = "after_sales_pending";
+    /** 实时推送可能有缺口，请客户端重新拉取已保存的记录。 */
+    public static final String TYPE_RESYNC = "resync";
     /** 系统提示（如"正在转接人工"）。 */
     public static final String TYPE_SYSTEM = "system";
     /** 错误帧。 */
@@ -227,6 +229,11 @@ public record WsFrame(String type, Object data) {
         WsFrame frame = messageError(code, message, null, clientMsgId, acceptance);
         ((Map<String, Object>) frame.data()).put(KEY_TICKET_ID, ticketId);
         return frame;
+    }
+
+    /** 补拉通知帧：不带内容，客户端按持久化记录核对。 */
+    public static WsFrame resync() {
+        return new WsFrame(TYPE_RESYNC, null);
     }
 
     /** 心跳响应帧。 */

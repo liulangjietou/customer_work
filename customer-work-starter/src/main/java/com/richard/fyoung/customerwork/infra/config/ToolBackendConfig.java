@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.infra.config;
 
+import com.richard.fyoung.customerwork.infra.transaction.CustomerWorkTransactionExecutor;
 import com.richard.fyoung.customerwork.capability.aftersales.PendingWorkPublisher;
 import com.richard.fyoung.customerwork.core.constant.StoreModes;
 import com.richard.fyoung.customerwork.tool.backend.AfterSalesBackend;
@@ -74,9 +75,10 @@ public class ToolBackendConfig {
     public AfterSalesBackend jdbcAfterSalesBackend(RefundMapper refundMapper,
                                                    InvoiceRequestMapper invoiceRequestMapper,
                                                    OrderMapper orderMapper,
-                                                   ObjectProvider<PendingWorkPublisher> pendingWorkPublisher) {
+                                                   ObjectProvider<PendingWorkPublisher> pendingWorkPublisher,
+                                                   CustomerWorkTransactionExecutor transactions) {
         return new MybatisAfterSalesBackend(refundMapper, invoiceRequestMapper, orderMapper,
-            pendingWorkPublisher.getIfAvailable());
+            pendingWorkPublisher.getIfAvailable(), transactions);
     }
 
     @Bean

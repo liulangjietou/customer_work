@@ -58,14 +58,18 @@ public record EvalVersionBinding(
                                                     String judgeVersion,
                                                     String rubricVersion) {
         Objects.requireNonNull(properties, "properties");
+        // 已热发布过：直接沿用那份配置自己的版本。从散开的属性反推会漏掉路由与实验，也会把
+        // “留空＝用部署默认值”算成具体值，两种情况都让同一份候选被误判为不同版本。
+        EvalVersionBinding published = properties.publishedVersions();
         return new EvalVersionBinding(
             "",
             "",
-            modelVersion(properties.getModel()),
+            published == null ? modelVersion(properties.getModel()) : published.modelVersion(),
             promptVersion,
-            EvalFingerprint.of("agent-v1", properties.getAgent().getMaxIters()),
+            published == null ? EvalFingerprint.of("agent-v1", properties.getAgent().getMaxIters())
+                : published.agentVersion(),
             knowledgeVersion(properties.getRag()),
-            toolVersion(properties.getMcp()),
+            published == null ? toolVersion(properties.getMcp()) : published.toolVersion(),
             type == EvalType.QUALITY ? judgeVersion : NOT_APPLICABLE,
             rubricVersion);
     }
@@ -163,12 +167,12 @@ public record EvalVersionBinding(
 
     private static String modelVersion(ModelProperties model) {
         ModelProperties.Fallback fallback = model.getFallback();
-        return withSampling(EvalFingerprint.of(
+        return EvalFingerprint.of(
             "runtime-model-v1", model.getProvider(), model.getName(), model.getBaseUrl(),
             fallback.isEnabled(),
             fallback.isEnabled() ? fallback.getProvider() : "",
             fallback.isEnabled() ? fallback.getName() : "",
-            fallback.isEnabled() ? fallback.getBaseUrl() : ""), model.publishedSampling());
+            fallback.isEnabled() ? fallback.getBaseUrl() : "");
     }
 
     /** 只有控制面显式指定过采样参数才并入指纹，未指定时与历史指纹保持一致。 */

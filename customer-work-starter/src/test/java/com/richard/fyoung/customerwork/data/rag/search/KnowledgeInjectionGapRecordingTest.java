@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.data.rag.search;
 
+import com.richard.fyoung.customerwork.data.calllog.AgentCallSessionType;
+import com.richard.fyoung.customerwork.data.calllog.AgentCallMeta;
 import com.richard.fyoung.customerwork.data.calllog.AgentReplayCapture;
 import com.richard.fyoung.customerwork.safety.security.AgentInvocationIdentity;
 import io.agentscope.core.agent.RuntimeContext;
@@ -65,6 +67,19 @@ class KnowledgeInjectionGapRecordingTest {
         assertEquals(1, recorder.questions.size(),
             "中间件路径的未命中没有被记录 —— 盲区看板会漏掉后台侧的全部数据");
         assertTrue(recorder.questions.get(0).contains("专票"));
+    }
+
+    @Test
+    @DisplayName("评测题未命中不计入盲区排行")
+    void evaluationMissIsNotCounted() {
+        RecordingGapRecorder recorder = new RecordingGapRecorder();
+        RuntimeContext context = RuntimeContext.builder().userId("u1").sessionId("eval-1").build();
+        context.put(AgentCallMeta.class, new AgentCallMeta(null, "u1", "agent-a", "agent-a",
+            AgentCallSessionType.EVALUATION, "你们支持开专票吗"));
+
+        recorder.captureMiss("你们支持开专票吗", context, KnowledgeGapEvidence.Path.INJECTION, "agent-a").run();
+
+        assertTrue(recorder.questions.isEmpty());
     }
 
     @Test

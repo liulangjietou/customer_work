@@ -63,6 +63,8 @@ customer-work:
   distributed:
     counter-mode: redis
     session-lock-mode: redis
+    # 用户与坐席常连在不同副本，实时消息必须跨副本广播
+    ws-downstream-mode: redis
 
   # 控制面实时停用门禁：生产默认开启。非 default 租户缺失或过期快照时拒绝新请求。
   nacos:

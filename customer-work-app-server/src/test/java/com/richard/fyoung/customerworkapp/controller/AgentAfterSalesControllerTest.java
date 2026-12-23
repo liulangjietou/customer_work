@@ -90,6 +90,20 @@ class AgentAfterSalesControllerTest {
             AGENT_ID.equals(fields.get("operator")) && "AP-1".equals(fields.get("referenceNo"))));
     }
 
+    /** 付款结果补写：只同步工单并留下操作人；工单状态与付款结果对不上时返回 409，等人工核对。 */
+    @Test
+    void syncWriteBack_shouldAudit_andMapMismatchTo409() {
+        when(approvalService.syncWriteBack("AP-1")).thenReturn(new ApprovalRequest(
+            "AP-1", ApprovalType.REFUND, "s1", "O-1", "299.00", "不想要", 1L, "RE1"));
+        when(approvalService.syncWriteBack("AP-2")).thenThrow(new IllegalStateException("refund already denied"));
+
+        post("/approvals/AP-1/sync", Map.of()).expectStatus().isOk();
+        post("/approvals/AP-2/sync", Map.of()).expectStatus().isEqualTo(409);
+
+        verify(auditSink).record(eq("after-sales-decision"), argThat(fields ->
+            AGENT_ID.equals(fields.get("operator")) && "AP-1".equals(fields.get("referenceNo"))));
+    }
+
     @Test
     void rejection_shouldRequireNote() {
         post("/approvals/AP-1/deny", Map.of("note", " ")).expectStatus().isBadRequest();

@@ -54,3 +54,37 @@ tests:
         eval_time: 25m
         exp_samples:
           - { labels: '{alertname="CustomerWorkExpertFailureRateHigh", expert="order"}', value: 1 }
+  # 退款同步滞留与跨副本消息：短暂积压不告警，长时间滞留、订阅断开、首次发布失败要告警。
+  - interval: 1m
+    input_series:
+      - series: 'customerwork_approval_writeback_oldest_age_seconds{job="quiet"}'
+        values: '0x5 60 120 0x30'
+      - series: 'customerwork_approval_writeback_oldest_age_seconds{job="stuck"}'
+        values: '0+60x40'
+      - series: 'customerwork_ws_broadcast_subscribed{job="app",instance="a"}'
+        values: '1x40'
+      - series: 'customerwork_ws_broadcast_subscribed{job="app",instance="b"}'
+        values: '1x10 0x30'
+      - series: 'customerwork_ws_broadcast_failures_total{job="app"}'
+        values: '0x15 1x25'
+    promql_expr_test:
+      - expr: count by (alertname, job, instance) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkRefundWriteBackStuck", job="stuck"}', value: 1 }
+          - { labels: '{alertname="CustomerWorkWsBroadcastUnsubscribed", job="app", instance="b"}', value: 1 }
+          - { labels: '{alertname="CustomerWorkWsBroadcastFailures", job="app"}', value: 1 }
+  # 知识检索触顶：启动时已注册为 0，第一次触顶就要告警；没触顶的不告警。
+  - interval: 1m
+    input_series:
+      - series: 'customerwork_knowledge_vector_search_seconds_count{job="big",result="truncated"}'
+        values: '0x15 1x25'
+      - series: 'customerwork_knowledge_vector_search_seconds_count{job="small",result="truncated"}'
+        values: '0x40'
+      - series: 'customerwork_knowledge_vector_search_seconds_count{job="small",result="complete"}'
+        values: '0+5x40'
+    promql_expr_test:
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkKnowledgeSearchTruncated", job="big"}', value: 1 }

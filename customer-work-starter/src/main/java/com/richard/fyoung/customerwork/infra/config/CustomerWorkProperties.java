@@ -1,5 +1,11 @@
 package com.richard.fyoung.customerwork.infra.config;
 
+import com.richard.fyoung.customerwork.capability.eval.EvalVersionBinding;
+import lombok.ToString;
+import lombok.Setter;
+import lombok.Getter;
+import lombok.EqualsAndHashCode;
+import lombok.AccessLevel;
 import com.richard.fyoung.customerwork.infra.config.properties.*;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -241,4 +247,22 @@ public class CustomerWorkProperties {
     /** 坐席访问凭证（HMAC 令牌）配置。 */
     @NestedConfigurationProperty
     private final AgentAccessProperties agentAccess = new AgentAccessProperties();
+
+    /**
+     * 最近一次热发布配置的版本绑定；未热发布过时为 null。供评测与调用归因说明“线上跑的是哪一版”。
+     * 不提供 getter / setter：它是运行事实，不能从 yml 绑定，也不进配置元数据。
+     */
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private volatile EvalVersionBinding publishedVersions;
+
+    public EvalVersionBinding publishedVersions() {
+        return publishedVersions;
+    }
+
+    void recordPublishedVersions(EvalVersionBinding versions) {
+        this.publishedVersions = versions;
+    }
 }

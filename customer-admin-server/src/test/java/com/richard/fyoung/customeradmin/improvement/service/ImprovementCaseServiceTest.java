@@ -601,16 +601,14 @@ class ImprovementCaseServiceTest {
         task.setStatus(RuntimePublishStatus.APPLIED.name());
         task.setRevision("revision-42");
         when(publishTaskMapper.selectById("task-1")).thenReturn(task);
-        when(signalMapper.badcaseSignalCount("tenant-a", "signal-a")).thenReturn(4L);
         claim(row, "worker-a");
 
         service.processAutomation(row);
 
         assertEquals(ImprovementCaseStatus.OBSERVING.name(), row.getStatus());
         assertEquals("revision-42", row.getPublishRevision());
-        assertEquals(4L, row.getBaselineSignalCount());
         row.setObservationEndsAtMs(System.currentTimeMillis() - 1L);
-        when(signalMapper.exposureCalls(any(), any(), anyLong(), anyLong())).thenReturn(25L);
+        when(signalMapper.badcaseExposures(any(), any(), any(), anyLong(), anyLong())).thenReturn(25L);
         claim(row, "worker-b");
 
         service.processAutomation(row);
@@ -706,8 +704,9 @@ class ImprovementCaseServiceTest {
     void observe_shouldMarkRecurrenceIneffectiveAndLowTrafficInconclusive() throws Exception {
         AgentImprovementCase recurrence = observingRow();
         when(caseMapper.lockById(1L, "tenant-a")).thenReturn(recurrence);
-        when(signalMapper.badcaseSignalCount("tenant-a", "signal-a")).thenReturn(11L);
-        when(signalMapper.exposureCalls(any(), any(), anyLong(), anyLong())).thenReturn(30L);
+        when(signalMapper.badcaseRecurrences("tenant-a", "signal-a", "revision-42",
+            recurrence.getObservationStartedAtMs(), recurrence.getObservationEndsAtMs())).thenReturn(1L);
+        when(signalMapper.badcaseExposures(any(), any(), any(), anyLong(), anyLong())).thenReturn(30L);
 
         service.processAutomation(recurrence);
 
@@ -717,8 +716,8 @@ class ImprovementCaseServiceTest {
         AgentImprovementCase lowTraffic = observingRow();
         lowTraffic.setObservationEndsAtMs(System.currentTimeMillis() - 1L);
         when(caseMapper.lockById(1L, "tenant-a")).thenReturn(lowTraffic);
-        when(signalMapper.badcaseSignalCount("tenant-a", "signal-a")).thenReturn(10L);
-        when(signalMapper.exposureCalls(any(), any(), anyLong(), anyLong())).thenReturn(3L);
+        when(signalMapper.badcaseRecurrences(any(), any(), any(), anyLong(), anyLong())).thenReturn(0L);
+        when(signalMapper.badcaseExposures(any(), any(), any(), anyLong(), anyLong())).thenReturn(3L);
 
         service.processAutomation(lowTraffic);
 
@@ -772,7 +771,6 @@ class ImprovementCaseServiceTest {
     private AgentImprovementCase observingRow() throws Exception {
         AgentImprovementCase row = row(ImprovementCaseStatus.OBSERVING, candidate("model-v1"));
         row.setPublishRevision("revision-42");
-        row.setBaselineSignalCount(10L);
         row.setObservationStartedAtMs(System.currentTimeMillis() - 2000L);
         row.setObservationEndsAtMs(System.currentTimeMillis() + 60000L);
         row.setMinExposureCalls(20);

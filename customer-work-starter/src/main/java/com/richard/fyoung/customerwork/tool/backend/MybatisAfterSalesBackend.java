@@ -1,5 +1,8 @@
 package com.richard.fyoung.customerwork.tool.backend;
 
+import org.springframework.dao.DuplicateKeyException;
+import com.richard.fyoung.customerwork.infra.transaction.CustomerWorkTransactionExecutor;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.richard.fyoung.customerwork.capability.aftersales.PendingWork;
 import com.richard.fyoung.customerwork.capability.aftersales.PendingWorkPublisher;
 import com.richard.fyoung.customerwork.data.order.OrderStatuses;
@@ -45,6 +48,8 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     private static final Logger log = LoggerFactory.getLogger(MybatisAfterSalesBackend.class);
     /** 单号随机后缀位数：同一毫秒内的并发申请（退款与退货前缀相同）不能撞主键。 */
     private static final int REFUND_NO_SUFFIX_LENGTH = 6;
+    /** 输给并发请求后再读一次即可命中；多留一次应对原申请恰好在此刻有了结论。 */
+    private static final int MAX_SUBMIT_ATTEMPTS = 3;
     private static final String TRUE_FLAG = "true";
     private static final String CODE_ELIGIBILITY = "AFTERSALES-BACKEND-ELIGIBILITY-FAIL";
     private static final String CODE_REFUND = "AFTERSALES-BACKEND-REFUND-FAIL";
@@ -59,14 +64,17 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     private final OrderMapper orderMapper;
     /** 可为 null：不发待办提醒。 */
     private final PendingWorkPublisher pendingWorkPublisher;
+    private final CustomerWorkTransactionExecutor transactions;
 
     public MybatisAfterSalesBackend(RefundMapper refundMapper, InvoiceRequestMapper invoiceRequestMapper,
                                     OrderMapper orderMapper) {
-        this(refundMapper, invoiceRequestMapper, orderMapper, null);
+        this(refundMapper, invoiceRequestMapper, orderMapper, null, CustomerWorkTransactionExecutor.DIRECT);
     }
 
     public MybatisAfterSalesBackend(RefundMapper refundMapper, InvoiceRequestMapper invoiceRequestMapper,
-                                    OrderMapper orderMapper, PendingWorkPublisher pendingWorkPublisher) {
+                                    OrderMapper orderMapper, PendingWorkPublisher pendingWorkPublisher,
+                                    CustomerWorkTransactionExecutor transactions) {
+        this.transactions = transactions;
         this.pendingWorkPublisher = pendingWorkPublisher;
         this.refundMapper = refundMapper;
         this.invoiceRequestMapper = invoiceRequestMapper;
@@ -92,18 +100,60 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     /** 为真实自有订单创建待人工复核的退款申请，不执行支付。 */
     @Override
     public Mono<String> submitRefund(String orderId, String amount, String reason) {
-        return submitRefundApplication(orderId, amount, reason).map(RefundSubmission::message);
+        return submitRefundApplication(RefundApplication.of(AgentInvocationIdentity.capture(), orderId, amount, reason),
+            RefundSubmission::message);
     }
 
-    /** 退款待办由审批单发出提醒，这里不重复提醒。 */
+    /**
+     * 退款单与审批登记在同一事务完成：登记失败不会留下没有审批的退款单，重试也只得到同一笔。
+     * 退款待办由审批单发出提醒，这里不重复提醒。
+     */
     @Override
-    public Mono<RefundSubmission> submitRefundApplication(String orderId, String amount, String reason) {
-        return execute(orderId, CODE_REFUND, identity -> {
-            RefundDO record = insertRefund(identity, orderId, TYPE_REFUND, toDecimal(amount), reason, null);
-            String recordedAmount = record.getAmount() == null ? "未确认" : record.getAmount().toPlainString() + " 元";
-            return new RefundSubmission(record.getRefundNo(), "已生成退款工单 " + record.getRefundNo() + "：订单=" + orderId
-                + "，金额=" + recordedAmount + "，原因=" + reason + "。当前状态：待人工复核。");
-        });
+    public <T> Mono<T> submitRefundApplication(RefundApplication application,
+                                               Function<RefundSubmission, T> registration) {
+        return execute(application.orderId(), CODE_REFUND,
+            identity -> submitOnce(identity, application, registration));
+    }
+
+    @Override
+    public Mono<RefundSubmission> submitRefundApplication(RefundApplication application) {
+        return submitRefundApplication(application, Function.identity());
+    }
+
+    /** 并发的同一请求由唯一键裁决：输的一方整体回滚，再读到已提交的那一笔。 */
+    private <T> T submitOnce(AgentInvocationIdentity identity, RefundApplication application,
+                             Function<RefundSubmission, T> registration) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return transactions.execute(() -> registration.apply(findOrCreateRefund(identity, application)));
+            } catch (DuplicateKeyException e) {
+                if (attempt == MAX_SUBMIT_ATTEMPTS) {
+                    throw e;
+                }
+                log.info("refund application raced with the same request, orderId={}, attempt={}",
+                    application.orderId(), attempt);
+            }
+        }
+    }
+
+    private RefundSubmission findOrCreateRefund(AgentInvocationIdentity identity, RefundApplication application) {
+        RefundDO existing = refundMapper.selectOne(new QueryWrapper<RefundDO>()
+            .eq("tenant_id", TenantContext.require()).eq("request_no", application.requestNo()));
+        if (existing != null) {
+            return new RefundSubmission(existing.getRefundNo(), "相同内容的退款申请已经登记过，沿用退款工单 "
+                + describeRefund(existing) + "。当前状态：待人工复核，没有重复创建。"
+                + "如果是同一订单的另一笔退款，请说明具体商品或原因后再提交。");
+        }
+        RefundDO record = insertRefund(identity, application.orderId(), TYPE_REFUND, toDecimal(application.amount()),
+            application.reason(), null, application.requestNo());
+        return new RefundSubmission(record.getRefundNo(), "已生成退款工单 " + describeRefund(record)
+            + "。当前状态：待人工复核。");
+    }
+
+    private static String describeRefund(RefundDO record) {
+        String amount = record.getAmount() == null ? "未确认" : record.getAmount().toPlainString() + " 元";
+        return record.getRefundNo() + "：订单=" + record.getOrderId() + "，金额=" + amount
+            + "，原因=" + record.getReason();
     }
 
     /** 读取自有订单各类售后申请的最近一笔状态；审核通过不等于资金到账。 */
@@ -162,7 +212,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     @Override
     public Mono<String> submitReturn(String orderId, String reason) {
         return execute(orderId, CODE_RETURN, identity -> {
-            RefundDO record = insertRefund(identity, orderId, TYPE_RETURN, null, reason, null);
+            RefundDO record = insertRefund(identity, orderId, TYPE_RETURN, null, reason, null, null);
             notifyPending(PendingWork.Kind.RETURN, record.getRefundNo(), orderId, record.getCreatedAtMs());
             return "已生成退货工单 " + record.getRefundNo() + "：订单=" + orderId
                 + "，原因=" + reason + "。当前状态：待人工复核。";
@@ -173,7 +223,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
     @Override
     public Mono<String> submitExchange(String orderId, String reason, String newSpec) {
         return execute(orderId, CODE_EXCHANGE, identity -> {
-            RefundDO record = insertRefund(identity, orderId, TYPE_EXCHANGE, null, reason, newSpec);
+            RefundDO record = insertRefund(identity, orderId, TYPE_EXCHANGE, null, reason, newSpec, null);
             notifyPending(PendingWork.Kind.EXCHANGE, record.getRefundNo(), orderId, record.getCreatedAtMs());
             return "已生成换货工单 " + record.getRefundNo() + "：订单=" + orderId
                 + "，申请换为「" + newSpec + "」，原因=" + reason + "。当前状态：待人工复核。";
@@ -236,7 +286,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
 
     /** 订单归属校验与写入由同一条 SQL 完成；影响行数为零不能报告创建成功。 */
     private RefundDO insertRefund(AgentInvocationIdentity identity, String orderId, String type,
-                                  BigDecimal amount, String reason, String newSpec) {
+                                  BigDecimal amount, String reason, String newSpec, String requestNo) {
         RefundDO record = new RefundDO();
         record.setTenantId(TenantContext.require());
         record.setRefundNo(type.substring(0, 2) + System.currentTimeMillis()
@@ -247,6 +297,7 @@ public class MybatisAfterSalesBackend implements AfterSalesBackend {
         record.setAmount(amount);
         record.setReason(reason);
         record.setNewSpec(newSpec);
+        record.setRequestNo(requestNo);
         record.setCreatedAtMs(System.currentTimeMillis());
         if (refundMapper.insertForOwner(record, identity.subjectId()) != 1) {
             throw orderUnavailable();

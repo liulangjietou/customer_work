@@ -1,5 +1,5 @@
 # =============================================================================
-# 客服系统告警规则（19 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
+# 客服系统告警规则（23 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
 #
 #   customerwork.agent.requests / .errors / .reasoning        Counter，无 tag
 #     -> customerwork_agent_requests_total / _errors_total / _reasoning_total
@@ -31,6 +31,13 @@
 #     -> customerwork_outbox_depth / customerwork_deadletter_depth
 #     （OutboxService / DeadLetterService，pending/processing/abandoned）
 #
+#   customerwork.approval.writeback.backlog / .oldest.age.seconds     Gauge，无 tag
+#     -> customerwork_approval_writeback_backlog / _oldest_age_seconds（ApprovalWriteBackMetrics，全租户合计）
+#   customerwork.ws.broadcast.subscribed                              Gauge，无 tag，1=能收到其他副本的消息
+#   customerwork.ws.broadcast.failures                                Counter，无 tag
+#     -> customerwork_ws_broadcast_subscribed / _failures_total     （RedissonWsDownstreamBroadcaster，
+#        仅 ws-downstream-mode=redis 时有数据）
+#
 #   customerwork.selfcorrection.unverified.claim                    Counter，tag=stage
 #     -> customerwork_selfcorrection_unverified_claim_total         （SelfCorrectionMiddleware）
 #   customerwork.agent.state.conflicts                               Counter，tag=owner
@@ -41,6 +48,8 @@
 #     -> customerwork_quota_degrade_total                           （CustomerServiceService）
 #   customerwork.mas.expert                                          Timer，tag=expert,outcome
 #     -> customerwork_mas_expert_seconds_count{outcome="..."}       （MultiAgentOrchestrator）
+#   customerwork.knowledge.vector.search                             Timer，tag=result(complete/truncated)
+#     -> customerwork_knowledge_vector_search_seconds_count{result="..."} （MybatisVectorStore）
 #
 # “只要发生就告警”的规则带有 unless ... offset 分支：计数器在第一次发生时才出现，起始值就是 1，
 # 只写 increase() 会漏掉每次重启后的第一次。规则行为由 ../tests/customerwork-alerts-test.yml 验证。
@@ -266,3 +275,43 @@ groups:
         annotations:
           summary: "[{{ $labels.job }}] 专家 {{ $labels.expert }} 失败率过高"
           description: "近 10 分钟失败率 {{ $value | humanizePercentage }}，会诊结论会缺少该专家的意见。"
+
+      # 20. 款项已付出但售后工单没更新：巡检每分钟自动补写，超过 10 分钟仍未成功需要人工核对（阈值 600 秒可调）。
+      - alert: CustomerWorkRefundWriteBackStuck
+        expr: max by (job) (customerwork_approval_writeback_oldest_age_seconds) > 600
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "[{{ $labels.job }}] 已付款的退款没有同步到售后工单"
+          description: "最早一笔已滞留 {{ $value | humanizeDuration }}，客户查询到的仍是旧进度。请到后台“售后处理 → 退款审批”筛选“已付款，工单待更新”逐笔核对；重新更新不会再次付款。"
+
+      # 21. 副本收不到其他副本的实时消息（Redis 订阅断开）。
+      - alert: CustomerWorkWsBroadcastUnsubscribed
+        expr: customerwork_ws_broadcast_subscribed == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "[{{ $labels.job }}] 实例 {{ $labels.instance }} 收不到跨副本消息"
+          description: "连在该实例上的用户与坐席要等补拉才能看到新消息。请检查 Redis 连接。"
+
+      # 22. 跨副本消息发布失败。恢复后会自动通知客户端补拉，这里提示 Redis 有过中断。
+      - alert: CustomerWorkWsBroadcastFailures
+        expr: |
+          sum by (job) (increase(customerwork_ws_broadcast_failures_total[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 跨副本消息发布失败"
+          description: "近 10 分钟失败 {{ $value }} 次，期间的实时消息会延迟到恢复后补拉。请检查 Redis 可用性。"
+
+      # 23. 知识库检索扫描触顶：该版本超出单次检索上限，靠后的内容检索不到。
+      - alert: CustomerWorkKnowledgeSearchTruncated
+        expr: |
+          sum by (job) (increase(customerwork_knowledge_vector_search_seconds_count{result="truncated"}[30m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 知识库内容超出单次检索上限"
+          description: "近 30 分钟有 {{ $value | humanize }} 次检索没有扫完全部分片，客户可能问不到靠后的内容。请拆分知识库或精简文档后重新发布；内容确需保留时，评估更换专用向量库。"

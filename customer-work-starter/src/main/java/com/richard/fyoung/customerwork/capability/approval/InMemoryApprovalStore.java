@@ -3,6 +3,7 @@ package com.richard.fyoung.customerwork.capability.approval;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LongSummaryStatistics;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -87,7 +88,7 @@ public class InMemoryApprovalStore implements ApprovalStore {
     }
 
     @Override
-    public synchronized boolean completeExecution(String id, String fencingToken,
+    public synchronized boolean completeExecution(String id, String fencingToken, String operator,
                                                   boolean success, String failureReason) {
         ApprovalRequest request = currentStore().get(id);
         if (request == null || request.getExecutionStatus() != ExecutionStatus.EXECUTING
@@ -96,11 +97,29 @@ public class InMemoryApprovalStore implements ApprovalStore {
             return false;
         }
         if (success) {
-            request.markExecuted();
+            request.markExecuted(operator, System.currentTimeMillis());
         } else {
             request.markExecutionFailed(failureReason);
         }
         return true;
+    }
+
+    @Override
+    public synchronized void markWriteBackSynced(String id) {
+        ApprovalRequest request = currentStore().get(id);
+        if (request != null && request.getWriteBackStatus() == WriteBackStatus.PENDING) {
+            request.markWriteBackSynced();
+        }
+    }
+
+    @Override
+    public WriteBackBacklog writeBackBacklog() {
+        LongSummaryStatistics executedAt = storesByTenant.values().stream()
+            .flatMap(tenant -> tenant.requests().values().stream())
+            .filter(request -> request.getWriteBackStatus() == WriteBackStatus.PENDING)
+            .mapToLong(ApprovalRequest::getExecutedAtMs).summaryStatistics();
+        return executedAt.getCount() == 0 ? WriteBackBacklog.EMPTY
+            : new WriteBackBacklog(executedAt.getCount(), executedAt.getMin());
     }
 
     @Override

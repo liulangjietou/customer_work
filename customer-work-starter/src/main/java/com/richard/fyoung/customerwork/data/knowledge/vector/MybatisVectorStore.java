@@ -1,5 +1,9 @@
 package com.richard.fyoung.customerwork.data.knowledge.vector;
 
+import java.util.concurrent.TimeUnit;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.MeterRegistry;
+import com.richard.fyoung.customerwork.core.constant.MetricTags;
 import com.richard.fyoung.customerwork.data.knowledge.VectorMath;
 import com.richard.fyoung.customerwork.data.knowledge.entity.ChunkVectorDO;
 import com.richard.fyoung.customerwork.data.knowledge.mapper.KnowledgeChunkMapper;
@@ -46,18 +50,41 @@ public class MybatisVectorStore implements VectorStore {
      * 并返回已经算出的 topN——<b>宁可给出一个不完整但可用的结果，也不要让用户那一轮对话卡死</b>，
      * 同时把"该换向量库了"这件事以可检索的错误码留在日志里。</p>
      */
-    private static final int MAX_SCANNED_CHUNKS = 50_000;
+    public static final int MAX_SCANNED_CHUNKS = 50_000;
+
+    /** 单个知识库版本的检索耗时；按 result 区分扫完与触顶，触顶次数就是 truncated 的计数。 */
+    static final String METRIC_SEARCH = "customerwork.knowledge.vector.search";
+    static final String RESULT_COMPLETE = "complete";
+    static final String RESULT_TRUNCATED = "truncated";
 
     private final KnowledgeChunkMapper chunkMapper;
     private final int batchSize;
+    private final int maxScannedChunks;
+    private final MeterRegistry meterRegistry;
 
     public MybatisVectorStore(KnowledgeChunkMapper chunkMapper) {
         this(chunkMapper, DEFAULT_BATCH_SIZE);
     }
 
+    public MybatisVectorStore(KnowledgeChunkMapper chunkMapper, MeterRegistry meterRegistry) {
+        this(chunkMapper, DEFAULT_BATCH_SIZE, MAX_SCANNED_CHUNKS, meterRegistry);
+    }
+
     MybatisVectorStore(KnowledgeChunkMapper chunkMapper, int batchSize) {
+        this(chunkMapper, batchSize, MAX_SCANNED_CHUNKS, null);
+    }
+
+    MybatisVectorStore(KnowledgeChunkMapper chunkMapper, int batchSize, int maxScannedChunks,
+                       MeterRegistry meterRegistry) {
         this.chunkMapper = chunkMapper;
         this.batchSize = batchSize;
+        this.maxScannedChunks = maxScannedChunks;
+        this.meterRegistry = meterRegistry;
+        if (meterRegistry != null) {
+            // 触顶很少发生，先以 0 注册，否则首次触顶不会被 increase() 看到。
+            searchTimer(RESULT_COMPLETE);
+            searchTimer(RESULT_TRUNCATED);
+        }
     }
 
     @Override
@@ -86,13 +113,20 @@ public class MybatisVectorStore implements VectorStore {
         PriorityQueue<VectorMatch> heap =
             new PriorityQueue<>(Comparator.comparingDouble(VectorMatch::score));
 
+        long startNanos = System.nanoTime();
         long afterId = 0L;
         int scanned = 0;
         int dimensionMismatch = 0;
-        while (scanned < MAX_SCANNED_CHUNKS) {
+        boolean truncated = false;
+        while (true) {
             List<ChunkVectorDO> batch =
                 chunkMapper.selectVectorsByPartitions(kbVersionId, partitions, afterId, batchSize);
             if (batch == null || batch.isEmpty()) {
+                break;
+            }
+            if (scanned >= maxScannedChunks) {
+                // 到上限之后仍有分片才算不完整；刚好等于上限的版本是扫完了的。
+                truncated = true;
                 break;
             }
             for (ChunkVectorDO row : batch) {
@@ -126,7 +160,7 @@ public class MybatisVectorStore implements VectorStore {
             log.error("knowledge vector dimension mismatch, code={} kbVersionId={} queryDim={} skipped={}",
                 "KB-VECTOR-DIM-MISMATCH", kbVersionId, queryVector.length, dimensionMismatch);
         }
-        if (scanned >= MAX_SCANNED_CHUNKS) {
+        if (truncated) {
             log.error("knowledge vector scan hit cap, code={} kbVersionId={} scanned={} —— "
                     + "result may be incomplete, consider migrating to a dedicated vector store",
                 "KB-VECTOR-SCAN-CAP", kbVersionId, scanned);
@@ -134,7 +168,19 @@ public class MybatisVectorStore implements VectorStore {
 
         List<VectorMatch> matches = new ArrayList<>(heap);
         matches.sort(Comparator.comparingDouble(VectorMatch::score).reversed());
+        if (meterRegistry != null) {
+            searchTimer(truncated ? RESULT_TRUNCATED : RESULT_COMPLETE)
+                .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+        }
         return List.copyOf(matches);
+    }
+
+    private Timer searchTimer(String result) {
+        return Timer.builder(METRIC_SEARCH)
+            .description("Knowledge vector scan latency per version")
+            .tag(MetricTags.RESULT, result)
+            .publishPercentileHistogram()
+            .register(meterRegistry);
     }
 
     /** 命名空间即知识库版本 ID。 */

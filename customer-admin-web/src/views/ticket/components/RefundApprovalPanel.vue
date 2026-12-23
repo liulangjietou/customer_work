@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { approveRefund, confirmRefundPaid, denyRefund, pageRefundApprovals } from '@/api/after-sales'
+import { approveRefund, confirmRefundPaid, denyRefund, pageRefundApprovals, syncRefundOrder } from '@/api/after-sales'
 import {
+  APPROVAL_FILTER_LABELS,
   APPROVAL_STATUS_LABELS,
+  awaitsOrderSync,
   canConfirmPayout,
   formatAfterSalesTime,
   payoutState,
@@ -62,6 +64,14 @@ function openConfirmPaid(row: RefundApprovalVO) {
   }
 }
 
+function openSync(row: RefundApprovalVO) {
+  action.value = {
+    title: '更新售后工单', target: describe(row), confirmText: '重新更新', permission: PERMISSION,
+    effect: '只把“已付款”写回售后工单，不会再次付款。如果提示状态不一致，请先核对付款记录和工单。',
+    submit: () => syncRefundOrder(row.id),
+  }
+}
+
 function handleDone() {
   void loadList()
   emit('changed')
@@ -77,7 +87,7 @@ void loadList()
       <el-input v-model="query.orderId" aria-label="订单号" placeholder="订单号" clearable
         @keyup.enter="handleSearch" @clear="handleSearch" />
       <el-select v-model="query.status" aria-label="处理状态" placeholder="全部状态" clearable @change="handleSearch">
-        <el-option v-for="(label, value) in APPROVAL_STATUS_LABELS" :key="value" :value="value" :label="label" />
+        <el-option v-for="(label, value) in APPROVAL_FILTER_LABELS" :key="value" :value="value" :label="label" />
       </el-select>
       <el-button type="primary" @click="handleSearch">查询</el-button>
     </div>
@@ -101,6 +111,9 @@ void loadList()
           <el-tag :type="statusTag(row.status)" size="small">{{ APPROVAL_STATUS_LABELS[row.status] ?? row.status }}</el-tag>
           <div v-if="payoutState(row)" class="payout">
             <el-tag :type="payoutState(row)!.tag" size="small" effect="plain">{{ payoutState(row)!.label }}</el-tag>
+          </div>
+          <div v-if="awaitsOrderSync(row)" class="payout">
+            <el-tag type="warning" size="small" effect="plain">工单待更新</el-tag>
           </div>
           <div v-if="row.executionStatus === 'EXECUTE_FAILED' && row.executionFailureReason" class="sub-text">
             {{ row.executionFailureReason }}
@@ -130,6 +143,9 @@ void loadList()
             </template>
             <el-button v-else-if="canConfirmPayout(row)" link type="primary" @click="openConfirmPaid(row)">
               登记已付款
+            </el-button>
+            <el-button v-else-if="awaitsOrderSync(row)" link type="primary" @click="openSync(row)">
+              更新工单
             </el-button>
             <span v-else class="sub-text">无需操作</span>
           </template>

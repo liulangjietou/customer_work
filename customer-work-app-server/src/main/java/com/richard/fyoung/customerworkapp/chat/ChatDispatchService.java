@@ -288,8 +288,10 @@ public class ChatDispatchService {
                 throw new MessageRejected("CHAT_QUOTA_EXCEEDED", quota.message());
             }
             Decision decision;
+            // 在事务外判断：开启会话要先锁用户再查询，事务里先查过一次就会一直看到旧快照
+            boolean opening = ticketService.findActiveBySession(sessionId).isEmpty();
             try {
-                decision = transactions.execute(() -> prepare(user, sessionId, content, messageId));
+                decision = transactions.execute(() -> prepare(user, sessionId, content, messageId, opening));
             } catch (RuntimeException error) {
                 // 分布式锁过期或实例切换时仍由数据库唯一键裁决；回滚后才能看见竞争者提交的回执。
                 existing = acceptedMessage(messageId, sessionId, TicketActorType.USER, user.userId(), content);
@@ -331,15 +333,16 @@ public class ChatDispatchService {
     }
 
     /** 阻塞准备阶段：定位/新建工单、落库用户消息、回填标题、关键词判定与状态路由。 */
-    private Decision prepare(UserPrincipal user, String sessionId, String content, String messageId) {
-        Ticket ticket = ticketService.findActiveBySession(sessionId)
-            .orElseGet(() -> ticketService.createForSession(sessionId, user.userId(), null, TicketCategory.CONSULT));
+    private Decision prepare(UserPrincipal user, String sessionId, String content, String messageId,
+                             boolean opening) {
+        Ticket ticket = opening ? openTicket(user, sessionId) : ticketService.findActiveBySession(sessionId)
+            .orElseThrow(ChatDispatchService::ticketClosed);
         String ticketId = ticket.getId();
         // 路由与保存共用锁定快照，不能依据转派前的旧坐席继续推送消息。
         ticket = ticketService.findForUpdate(ticketId)
             .orElseThrow(() -> new MessageRejected("CHAT_TICKET_UNAVAILABLE", "当前工单不可用，请刷新会话。"));
         if (ticket.getStatus() == TicketStatus.CLOSED || ticket.getStatus() == TicketStatus.RESOLVED) {
-            throw new MessageRejected("CHAT_TICKET_CLOSED", "当前工单已结束，请重新开始会话。");
+            throw ticketClosed();
         }
         ChatMessage userMessage = messageId == null
             ? chatLogService.append(sessionId, ticketId, TicketActorType.USER, user.userId(), content)
@@ -349,7 +352,8 @@ public class ChatDispatchService {
         // 刷新用户最后活跃时间：用户每发一条消息即重置空闲计时基准，避免活跃会话被空闲巡检误关
         ticketService.touchUserActive(sessionId);
 
-        if (keywordDetector.hit(content)) {
+        // 只有 AI 接待时才需要转人工；已在人工链路上的“人工客服您好”是说给坐席听的，照常转发
+        if (ticket.getStatus() == TicketStatus.AI_SERVING && keywordDetector.hit(content)) {
             ticketService.requestHandoff(sessionId, HANDOFF_KEYWORD_REASON, TicketActorType.USER, user.userId());
             return new Decision(Action.HANDOFF, ticket, userMessage);
         }
@@ -361,6 +365,19 @@ public class ChatDispatchService {
             default -> Action.WAITING_AGENT_NOTICE;
         };
         return new Decision(action, ticket, userMessage);
+    }
+
+    /** 会话没有进行中的工单时开一张；用户正在另一个会话里时拒绝，避免同时存在两张进行中的工单。 */
+    private Ticket openTicket(UserPrincipal user, String sessionId) {
+        Ticket ticket = ticketService.openForUser(sessionId, user.userId(), TicketCategory.CONSULT).ticket();
+        if (!sessionId.equals(ticket.getSessionId())) {
+            throw new MessageRejected("CHAT_ACTIVE_SESSION_EXISTS", "您有另一个进行中的会话，请在该会话中继续或先结束它。");
+        }
+        return ticket;
+    }
+
+    private static MessageRejected ticketClosed() {
+        return new MessageRejected("CHAT_TICKET_CLOSED", "当前工单已结束，请重新开始会话。");
     }
 
     /** 决策执行：AI 流式或各类下推（非流式动作即时完成）。 */

@@ -131,6 +131,9 @@ export function useTicketConversation(
     ws.on('open', () => {
       void synchronize()
     }),
+    ws.on('resync', () => {
+      void synchronize()
+    }),
     ws.on('chat', (data) => {
       const frame = data as WsChatFrameData
       if (!frame || !ready.value || frame.ticketId !== ticketId.value) return

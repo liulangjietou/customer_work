@@ -34,6 +34,9 @@ public class DistributedProperties {
     /** 下行推送广播的 Redis 频道名。 */
     private String wsDownstreamTopic = "cw:ws:downstream";
 
+    /** 下行广播发布失败后的恢复探测间隔（秒）；恢复后会通知各副本的客户端补拉中断期间的记录。 */
+    private int wsDownstreamRecoverySeconds = 5;
+
     /**
      * 入站消息去重窗口（秒）；{@code <= 0} 关闭去重。
      *

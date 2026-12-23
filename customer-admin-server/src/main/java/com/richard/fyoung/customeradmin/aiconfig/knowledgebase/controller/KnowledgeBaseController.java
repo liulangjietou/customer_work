@@ -1,5 +1,6 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.controller;
 
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgePublishCheckVO;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.projection.KnowledgeProjectionService;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeBaseOptionVO;
@@ -67,6 +68,13 @@ public class KnowledgeBaseController {
     @PostMapping("/{id}/versions/{versionId}/project")
     public Result<KnowledgeProjectionResult> project(@PathVariable Long id, @PathVariable Long versionId) {
         return Result.success(projectionService.project(id, versionId));
+    }
+
+    /** 发布前核对可检索分片量，只读不写，权限与发布按钮一致。 */
+    @SaCheckPermission("knowledge-base:edit")
+    @GetMapping("/{id}/versions/{versionId}/publish-check")
+    public Result<KnowledgePublishCheckVO> publishCheck(@PathVariable Long id, @PathVariable Long versionId) {
+        return Result.success(projectionService.publishCheck(id, versionId));
     }
 
     /** 各版本的发布状态，与版本列表分开读取：客服端库不可达时版本记录仍应能看。 */

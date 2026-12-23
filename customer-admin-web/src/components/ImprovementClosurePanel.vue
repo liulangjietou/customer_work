@@ -410,10 +410,10 @@ onScopeDispose(() => {
             {{ formatTime(improvement.observationStartedAtMs) }} →
             {{ formatTime(improvement.observationEndsAtMs) }}
           </el-descriptions-item>
-          <el-descriptions-item label="线上曝光">
+          <el-descriptions-item label="新版本回答同一问题">
             {{ improvement.observedCalls }} / {{ improvement.minExposureCalls ?? '-' }} 次
           </el-descriptions-item>
-          <el-descriptions-item label="同类复发">
+          <el-descriptions-item label="其中再次出问题">
             {{ improvement.observedSignals }} / 最多
             {{ improvement.maxRecurrenceSignals ?? '-' }} 次
           </el-descriptions-item>

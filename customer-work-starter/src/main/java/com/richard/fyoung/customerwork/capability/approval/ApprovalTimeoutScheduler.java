@@ -112,6 +112,17 @@ public class ApprovalTimeoutScheduler {
         runWithinStoredTenants(this::doRetryExecutionFailures);
     }
 
+    /** 款项已付出、售后工单没同步成功的补写；只更新业务单据，与付款重试是否启用无关。 */
+    @Scheduled(fixedDelayString = "${customer-work.runtime.scheduler-fixed-delay-ms:60000}")
+    public void retryWriteBacks() {
+        runWithinStoredTenants(() -> {
+            int synced = approvalService.retryWriteBacks();
+            if (synced > 0) {
+                log.info("approval write back batch: tenantId={}, synced={}", TenantContext.get(), synced);
+            }
+        });
+    }
+
     private void doRetryExecutionFailures() {
         int maxAttempts = properties.getHumanApproval().getMaxExecutionRetryAttempts();
         int retried = approvalService.retryExecutionFailures(maxAttempts);

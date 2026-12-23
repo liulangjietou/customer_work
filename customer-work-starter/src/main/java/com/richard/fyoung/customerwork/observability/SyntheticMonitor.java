@@ -51,7 +51,7 @@ public class SyntheticMonitor {
         long start = System.nanoTime();
         String result;
         try {
-            String reply = customerService.chat(cfg.getSessionId(), cfg.getMessage())
+            String reply = customerService.chatForEvaluation(cfg.getSessionId(), cfg.getMessage())
                 .block(Duration.ofSeconds(cfg.getTimeoutSeconds()));
             long ms = Duration.ofNanos(System.nanoTime() - start).toMillis();
             if (!StringUtils.hasText(reply)) {

@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/customerwork/migration 的全部迁移
 --           （含 V2/V9 两个 Java 迁移）后逐表导出，自增当前值已抹除。
--- 对应版本：Flyway V31
+-- 对应版本：Flyway V33
 -- 真源：customer-work-starter/src/main/resources/db/customerwork/migration/
 --       + com.richard.fyoung.customerwork.infra.migration 下的 Java 迁移。
 --       改结构一律新增迁移，改本文件不会生效。
@@ -142,11 +142,15 @@ CREATE TABLE `cw_approval` (
   `execution_attempts` int DEFAULT '0' COMMENT '下游执行尝试次数',
   `refund_no` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '关联售后工单号（cw_refund.refund_no）',
   `reminded_at_ms` bigint NOT NULL DEFAULT '0' COMMENT '超时提醒发出时间（0=未提醒）',
+  `executed_by` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '款项付出的登记人（自动执行为 system）',
+  `executed_at_ms` bigint NOT NULL DEFAULT '0' COMMENT '款项付出的登记时间（0=未付出）',
+  `write_back_status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'NONE' COMMENT '售后工单同步进度：NONE/PENDING/SYNCED',
   PRIMARY KEY (`id`),
   KEY `idx_approval_status` (`status`),
   KEY `idx_approval_created` (`created_at_ms`),
   KEY `idx_approval_tenant` (`tenant_id`),
-  KEY `idx_approval_refund` (`tenant_id`,`refund_no`)
+  KEY `idx_approval_refund` (`tenant_id`,`refund_no`),
+  KEY `idx_approval_write_back` (`write_back_status`,`executed_at_ms`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='人工审批工单（退款放行等资金动作）';
 
 -- ----------------------------------------------------------------------------
@@ -479,10 +483,13 @@ CREATE TABLE `cw_handoff_ticket` (
 CREATE TABLE `cw_harness_memory` (
   `tenant_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'default' COMMENT '租户ID（多租户行级隔离）',
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '自增主键',
-  `scope_id` varchar(512) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '记忆归属（workspace 目录路径）',
+  `scope_id` varchar(512) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '记忆主体标识',
   `scope_hash` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'scope_id 的 SHA-256（唯一键用，规避 512 字节索引长度限制）',
-  `content` mediumtext COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'MEMORY.md 全文',
+  `content` mediumtext COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '整组记忆文件（相对路径到内容的 JSON）',
   `updated_at_ms` bigint NOT NULL COMMENT '更新时间戳（毫秒）',
+  `version` bigint NOT NULL DEFAULT '1' COMMENT '存储版本，每次写入或清除都变大',
+  `erased_version` bigint NOT NULL DEFAULT '0' COMMENT '最近一次清除时的版本（0=从未清除）',
+  `conflicts_json` mediumtext COLLATE utf8mb4_unicode_ci COMMENT '同文件冲突中未采用的内容，供人工恢复',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_harness_memory_scope` (`tenant_id`,`scope_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Harness 分层记忆（MEMORY.md 权威副本）';
@@ -857,11 +864,13 @@ CREATE TABLE `cw_refund` (
   `amount` decimal(10,2) DEFAULT NULL COMMENT '退款金额（退货/换货可空）',
   `reason` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '诉求原因',
   `new_spec` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '换货目标规格',
+  `request_no` char(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '业务请求号（仅待处理期间有值，识别重试）',
   `created_at_ms` bigint NOT NULL COMMENT '创建时间戳（毫秒）',
   `operator` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '最近处理人',
   `handle_note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '最近处理说明',
   `handled_at_ms` bigint NOT NULL DEFAULT '0' COMMENT '最近处理时间戳（毫秒，0=未处理）',
   PRIMARY KEY (`refund_no`),
+  UNIQUE KEY `uk_refund_request` (`tenant_id`,`request_no`),
   KEY `idx_refund_order` (`order_id`,`created_at_ms`),
   KEY `idx_refund_tenant` (`tenant_id`),
   KEY `idx_refund_desk` (`tenant_id`,`status`,`created_at_ms`)

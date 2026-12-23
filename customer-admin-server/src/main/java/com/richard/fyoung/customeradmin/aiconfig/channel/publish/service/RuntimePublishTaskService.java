@@ -84,7 +84,7 @@ public class RuntimePublishTaskService {
         task.setTargetId(agentId);
         task.setTargetCode(targetCode);
         freezeAckTargets(task);
-        task.setDataId(resolveTaskDataId(task.getTenantId()));
+        task.setDataId(properties.getNacos().publishDataId(tenantProperties.isEnabled(), task.getTenantId()));
         task.setGroupName(resolveTaskGroupName());
         task.setPublishScope("FULL");
         task.setStatus(RuntimePublishStatus.PENDING.name());
@@ -120,7 +120,7 @@ public class RuntimePublishTaskService {
         task.setTenantId(currentTenant());
         task.setTargetId(agentId);
         freezeAckTargets(task);
-        task.setDataId(resolveTaskDataId(task.getTenantId()));
+        task.setDataId(properties.getNacos().publishDataId(tenantProperties.isEnabled(), task.getTenantId()));
         task.setGroupName(resolveTaskGroupName());
         task.setExperimentId(experimentId);
         task.setExperimentPublishAction(action == null ? null : action.name());
@@ -157,7 +157,7 @@ public class RuntimePublishTaskService {
             task.setTenantId(target.tenantId());
             task.setTargetId(target.agentId());
             freezeAckTargets(task);
-            task.setDataId(resolveTaskDataId(target.tenantId()));
+            task.setDataId(properties.getNacos().publishDataId(tenantProperties.isEnabled(), target.tenantId()));
             task.setGroupName(resolveTaskGroupName());
             task.setSourceConfigVersionId(command.sourceConfigVersionId());
             task.setSourceContentHash(command.sourceContentHash());
@@ -410,18 +410,6 @@ public class RuntimePublishTaskService {
             return TenantContext.require();
         }
         return TenantContext.DEFAULT;
-    }
-
-    /** 入队时固化实际外写 dataId，claim 才能按 Nacos 真实键严格串行。 */
-    private String resolveTaskDataId(String tenantId) {
-        String baseDataId = properties.getNacos().getDataId();
-        if (!tenantProperties.isEnabled()) {
-            return baseDataId;
-        }
-        if (!TenantContext.isValidTenantId(tenantId)) {
-            throw new IllegalArgumentException("runtime publish task tenant format is invalid");
-        }
-        return baseDataId + "-tenant-" + TenantContext.canonicalizeTenantId(tenantId);
     }
 
     /** group 也是 Nacos 键的一部分，必须与 dataId 一样在入队时固化。 */

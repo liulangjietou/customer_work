@@ -10,6 +10,17 @@
         LIMIT 1
     </select>
 
+    <select id="findLatest" resultType="com.richard.fyoung.customerwork.data.chatlog.entity.ChatMessageDO">
+        SELECT id, message_id, session_id, ticket_id, sender_type, sender_id, content, created_at_ms, answer_evidence
+        FROM cw_chat_message
+        WHERE session_id = #{sessionId} AND sender_type = #{senderType}
+        <if test="beforeId != null">
+            AND id &lt; #{beforeId}
+        </if>
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
     <!-- 会话维度游标翻页：id 倒序取最新 limit 条，beforeId 非空时只取更早消息。返回结果由 Store 翻转成升序。 -->
     <select id="findBySessionPage" resultType="com.richard.fyoung.customerwork.data.chatlog.entity.ChatMessageDO">
         SELECT id, message_id, session_id, ticket_id, sender_type, sender_id, content, created_at_ms, answer_evidence

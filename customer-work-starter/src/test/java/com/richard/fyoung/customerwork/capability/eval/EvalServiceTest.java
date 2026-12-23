@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.capability.eval;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import com.richard.fyoung.customerwork.core.agent.MultiAgentOrchestrator;
 import com.richard.fyoung.customerwork.infra.config.CustomerWorkProperties;
 import com.richard.fyoung.customerwork.tool.backend.MockAfterSalesBackend;
@@ -140,6 +141,20 @@ class EvalServiceTest {
             () -> withJudge.runQuality(EvalTrigger.MANUAL, null));
 
         assertTrue(error.getMessage().contains("CustomerServiceService"));
+    }
+
+    /** 评测跑到一半发布了新配置：结果不属于任何一个版本，不能落库成历史基线。 */
+    @Test
+    void versionChangedDuringRun_shouldRejectAndNotPersist() {
+        AtomicInteger published = new AtomicInteger();
+        EvalService drifting = new EvalService(new IntentEvalRunner(orchestrator()), store,
+            new InMemoryEvalCaseStore(), absentProvider(), absentProvider(), absentProvider(),
+            new InMemoryEvalDatasetSnapshotStore(),
+            (type, prompt) -> new EvalVersionBinding("", "", "model-v" + published.incrementAndGet(), prompt,
+                "agent", "kb", "tool", "NOT_APPLICABLE", IntentEvalRunner.evaluatorVersion()));
+
+        assertThrows(IllegalStateException.class, () -> drifting.runIntent(EvalTrigger.MANUAL, null));
+        assertTrue(store.findRecent(EvalType.INTENT, 10).isEmpty());
     }
 
     @Test

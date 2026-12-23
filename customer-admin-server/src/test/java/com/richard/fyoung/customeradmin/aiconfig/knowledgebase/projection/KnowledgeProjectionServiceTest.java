@@ -1,5 +1,11 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.projection;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.stream.LongStream;
+import com.richard.fyoung.customerwork.data.knowledge.vector.MybatisVectorStore;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgePublishCheckVO;
+import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.domain.KnowledgeCapacityLevel;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.dto.KnowledgeProjectionResult;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBase;
@@ -233,6 +239,40 @@ class KnowledgeProjectionServiceTest {
 
         verify(cwVersionMapper).updateById(any(KnowledgeVersionDO.class));
         verify(cwVersionMapper, times(0)).insert(any(KnowledgeVersionDO.class));
+    }
+
+    @Test
+    @DisplayName("发布前给出可检索分片量与相对上限的位置")
+    void publishCheckReportsCapacity() {
+        when(kbMapper.selectById(7L)).thenAnswer(invocation -> kbMapper.selectByIdForUpdate(7L));
+        int limit = MybatisVectorStore.MAX_SCANNED_CHUNKS;
+        when(chunkMapper.selectCount(any())).thenReturn(100L, limit * 8L / 10, (long) limit, limit + 1L);
+
+        assertEquals(new KnowledgePublishCheckVO(100, limit, KnowledgeCapacityLevel.NORMAL), service.publishCheck(7L, 70L));
+        assertEquals(KnowledgeCapacityLevel.NEAR_LIMIT, service.publishCheck(7L, 70L).level());
+        assertEquals(KnowledgeCapacityLevel.NEAR_LIMIT, service.publishCheck(7L, 70L).level(), "刚好等于上限仍能扫完");
+        assertEquals(KnowledgeCapacityLevel.OVER_LIMIT, service.publishCheck(7L, 70L).level());
+
+        // 停用的知识库发布后对客户不可见，不应再报出分片量
+        kbMapper.selectByIdForUpdate(7L).setStatus(0);
+        assertEquals(0, service.publishCheck(7L, 70L).publicChunkCount());
+        verify(gatewayProvider, times(0)).get();
+    }
+
+    @Test
+    @DisplayName("大文档集分批读取，每批接着上一批的位置继续")
+    void projectsLargeVersionInBatches() {
+        List<AiKnowledgeDocumentChunk> first = LongStream.rangeClosed(1, 500)
+            .mapToObj(id -> sourceChunk(id, "[1.0,0.0]")).toList();
+        when(chunkMapper.selectList(any())).thenReturn(first, List.of(sourceChunk(501L, "[1.0,0.0]")));
+
+        assertEquals(new KnowledgeProjectionResult(501, 501, 0), service.project(7L, 70L));
+
+        ArgumentCaptor<QueryWrapper<AiKnowledgeDocumentChunk>> queries = ArgumentCaptor.captor();
+        verify(chunkMapper, times(2)).selectList(queries.capture());
+        QueryWrapper<AiKnowledgeDocumentChunk> second = queries.getAllValues().get(1);
+        assertTrue(second.getSqlSegment().contains("LIMIT 500"), second.getSqlSegment());
+        assertTrue(second.getParamNameValuePairs().containsValue(500L), "第二批从上一批最后一条之后开始");
     }
 
     @Test

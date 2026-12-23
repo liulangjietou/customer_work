@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.data.ticket;
 
+import java.util.function.Supplier;
 import com.richard.fyoung.customerwork.core.common.PageResult;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 
@@ -40,6 +41,14 @@ public interface TicketStore {
 
     /** 查该用户的活跃工单（非 CLOSED 且非 RESOLVED 的最新一张，用于用户级唯一活跃会话去重）。 */
     Optional<Ticket> findActiveByUser(String userId);
+
+    /**
+     * 同一用户的开启会话操作逐个执行，使“查有没有进行中的会话”与“新建/重开”不被另一端插入。
+     *
+     * <p>必须作为事务内的第一步调用：默认隔离级别下，先做过普通查询的事务会一直看到旧快照，
+     * 拿到锁之后也查不到另一端刚提交的会话。</p>
+     */
+    <T> T withUserSessionLock(String userId, Supplier<T> action);
 
     /** 分页查询（多维过滤 + 按 updatedAtMs 倒序）。 */
     PageResult<Ticket> findPage(TicketQuery query);

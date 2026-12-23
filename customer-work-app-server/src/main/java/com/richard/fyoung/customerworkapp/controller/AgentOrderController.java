@@ -102,7 +102,7 @@ public class AgentOrderController {
         });
     }
 
-    @Operation(summary = "修改收货地址", description = "newAddress 非空；不存在 404")
+    @Operation(summary = "修改收货地址", description = "newAddress 非空；已发货的须先与承运方确认改派；不存在 404，已签收 / 已取消 / 已退款 409")
     @PostMapping("/{orderId}/modify-address")
     public Mono<Void> modifyAddress(@PathVariable String orderId, @RequestBody ModifyAddressRequest request,
                                     ServerWebExchange exchange) {

@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.data.knowledge.vector;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import com.richard.fyoung.customerwork.data.knowledge.mapper.KnowledgeChunkMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,13 +25,14 @@ public class VectorStoreConfig {
 
     @Bean
     @ConditionalOnMissingBean(VectorStore.class)
-    public VectorStore vectorStore(ObjectProvider<KnowledgeChunkMapper> mapperProvider) {
+    public VectorStore vectorStore(ObjectProvider<KnowledgeChunkMapper> mapperProvider,
+                                   ObjectProvider<MeterRegistry> meterRegistryProvider) {
         KnowledgeChunkMapper mapper = mapperProvider.getIfAvailable();
         if (mapper == null) {
             log.info("vector store: memory (持久化环境未激活；受管知识库需要 jdbc 才能工作)");
             return new InMemoryVectorStore();
         }
         log.info("vector store: jdbc (table=cw_knowledge_chunk, 定长向量 + 分批流式打分)");
-        return new MybatisVectorStore(mapper);
+        return new MybatisVectorStore(mapper, meterRegistryProvider.getIfAvailable());
     }
 }

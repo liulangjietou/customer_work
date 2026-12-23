@@ -1045,6 +1045,13 @@ export interface KnowledgeProjectionVO {
   syncedAtMs: number | null
 }
 
+/** 发布前核对：可检索分片量与单次检索上限。 */
+export interface KnowledgePublishCheckVO {
+  publicChunkCount: number
+  scanLimit: number
+  level: 'NORMAL' | 'NEAR_LIMIT' | 'OVER_LIMIT'
+}
+
 export interface KnowledgeProjectionResult {
   chunkCount: number
   publicChunkCount: number
