@@ -9,6 +9,7 @@ import com.richard.fyoung.customeradmin.system.loginimage.controller.LoginImageA
 import com.richard.fyoung.customeradmin.system.menu.controller.MenuAdminController;
 import com.richard.fyoung.customeradmin.system.permission.controller.PermissionController;
 import com.richard.fyoung.customeradmin.tenant.controller.TenantController;
+import com.richard.fyoung.customeradmin.tenant.offboarding.controller.TenantOffboardingController;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
@@ -33,6 +34,12 @@ class ControlPlanePermissionContractTest {
             contract(TenantController.class, "changeStatus", "tenant:edit"),
             contract(TenantController.class, "delete", "tenant:delete"),
             contract(TenantController.class, "switchView", "tenant:view"),
+            contract(TenantOffboardingController.class, "view", "tenant:view"),
+            contract(TenantOffboardingController.class, "archive", "tenant:offboard"),
+            contract(TenantOffboardingController.class, "download", "tenant:archive-download"),
+            contract(TenantOffboardingController.class, "confirmDelivery", "tenant:offboard"),
+            contract(TenantOffboardingController.class, "applyErase", "tenant:offboard"),
+            contract(TenantOffboardingController.class, "retry", "tenant:offboard"),
             contract(BillingController.class, "listQuota", "billing:view"),
             contract(BillingController.class, "saveQuota", "billing:quota-edit"),
             contract(BillingController.class, "deleteQuota", "billing:quota-edit"),

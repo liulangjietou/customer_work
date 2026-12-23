@@ -52,7 +52,6 @@ public class McpContractService {
 
     private static final String CODE_CAPTURE_FAIL = "MCP-CONTRACT-CAPTURE-FAIL";
     private static final String CODE_DRIFT_BREAKING = "MCP-CONTRACT-DRIFT-BREAKING";
-    private static final String COL_TENANT = "tenant_id";
     private static final String COL_MCP = "mcp_id";
     private static final String COL_ID = "id";
 

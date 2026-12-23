@@ -205,6 +205,9 @@ public class ScheduledTaskService {
         if (tenantId == null || tenantId.isBlank()) {
             return TenantContext.callWith(TenantContext.DEFAULT, () -> execute(taskCode, triggerType));
         }
+        if (taskMapper.countTerminatedTenant(tenantId) > 0) {
+            throw new BizException(ResultCode.TENANT_SUSPENDED, "租户已退租，定时任务不再执行");
+        }
         return TenantContext.callWith(tenantId, () -> execute(taskCode, triggerType));
     }
 

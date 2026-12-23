@@ -45,7 +45,7 @@ test('知识源抽屉首次失败可原地重试', async ({ page }) => {
   await expect(drawer.locator('.crud-load-state')).toContainText('数据加载失败')
   await drawer.getByRole('button', { name: '重新加载', exact: true }).click()
   await expect(drawer.locator('.crud-load-state')).not.toBeVisible()
-  expect(attempts).toBe(2)
+  await expect.poll(() => attempts).toBe(2)
 })
 
 test('切换知识库后，前一个抽屉的迟到响应不会覆盖当前版本', async ({ page }) => {

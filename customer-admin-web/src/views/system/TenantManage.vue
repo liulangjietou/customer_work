@@ -5,6 +5,7 @@ import { useCrudPage } from '@/composables/useCrudPage'
 import { useRowMutation } from '@/composables/useRowMutation'
 import CrudLoadState from '@/components/CrudLoadState.vue'
 import TenantDeliveryDialog from './TenantDeliveryDialog.vue'
+import TenantOffboardingDialog from './TenantOffboardingDialog.vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
   changeTenantStatus,
@@ -66,7 +67,9 @@ async function handleStatusChange(row: TenantVO, target: string) {
   const extra =
     target === 'ACTIVE'
       ? ''
-      : '该租户下的所有账号将立即无法登录，业务数据保留不受影响。'
+      : target === 'SUSPENDED'
+        ? '该租户下的所有账号将立即无法登录，业务数据保留不受影响。'
+        : '该租户下的所有账号将立即无法登录，且不能再恢复。业务数据暂时保留，之后可在「归档与擦除」中处理。'
   await statusMutation.run(row.id, async isCurrent => {
     await ElMessageBox.confirm(`确认${action}租户「${row.tenantName}」？${extra}`, `${action}确认`, {
       type: 'warning',
@@ -79,6 +82,7 @@ async function handleStatusChange(row: TenantVO, target: string) {
 }
 
 const deliveryDialog = ref<InstanceType<typeof TenantDeliveryDialog>>()
+const offboardingDialog = ref<InstanceType<typeof TenantOffboardingDialog>>()
 const revokeMutation = useRowMutation<number>('tenant:edit')
 async function handleRevokeSessions(row: TenantVO) {
   await revokeMutation.run(row.id, async isCurrent => {
@@ -157,7 +161,7 @@ onMounted(loadList)
               v-permission="'tenant:edit'"
               link
               type="success"
-              :disabled="row.reserved || statusMutation.isPending(row.id)"
+              :disabled="row.reserved || row.status === 'TERMINATED' || statusMutation.isPending(row.id)"
               :loading="statusMutation.isPending(row.id)"
               @click="handleStatusChange(row, 'ACTIVE')"
             >
@@ -184,6 +188,7 @@ onMounted(loadList)
               强制下线
             </el-button>
             <el-button link type="primary" @click="deliveryDialog?.open(row)">下发状态</el-button>
+            <el-button v-if="row.status === 'TERMINATED'" link type="primary" @click="offboardingDialog?.open(row)">归档与擦除</el-button>
             <el-button
               v-permission="'tenant:delete'"
               link
@@ -247,6 +252,7 @@ onMounted(loadList)
       </template>
     </el-dialog>
     <TenantDeliveryDialog ref="deliveryDialog" />
+    <TenantOffboardingDialog ref="offboardingDialog" />
   </div>
 </template>
 

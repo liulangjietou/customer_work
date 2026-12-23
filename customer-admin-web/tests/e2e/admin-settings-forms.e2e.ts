@@ -97,7 +97,7 @@ for (const item of cases) {
       await expect(publish).toBeEnabled()
       await publish.click()
       await expect(publish).toBeDisabled()
-      expect(publishes).toBe(2)
+      await expect.poll(() => publishes).toBe(2)
     }
   })
 }

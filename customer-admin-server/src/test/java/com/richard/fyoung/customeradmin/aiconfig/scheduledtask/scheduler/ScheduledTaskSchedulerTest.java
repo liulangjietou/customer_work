@@ -208,4 +208,28 @@ class ScheduledTaskSchedulerTest {
 
         verify(service, never()).executeFromScheduler(anyString(), anyString());
     }
+
+    /** 认领会写入一行租户数据，必须先判断退租，否则归档会反复失效、擦除后又长出数据。 */
+    @Test
+    void runOnce_shouldCancelWithoutClaimingWhenTenantIsTerminated() {
+        taskMapper = mock(AiScheduledTaskMapper.class);
+        service = mock(ScheduledTaskService.class);
+        ScheduledTaskClaimStore claimStore = mock(ScheduledTaskClaimStore.class);
+        scheduler = new ScheduledTaskScheduler(taskMapper, service, internalProperties(), claimStore);
+        when(taskMapper.selectList(any())).thenReturn(List.of(task(1L, "0 0 * * * ?", 1)));
+        scheduler.loadOnStartup();
+        when(taskMapper.countTerminatedTenant("tenant-a")).thenReturn(1);
+
+        scheduler.runOnce(1L, "code-1", "tenant-a", Instant.parse("2026-08-23T12:00:00Z"));
+
+        verify(claimStore, never()).claim(any(), any(), any(), any());
+        verify(service, never()).executeFromScheduler(anyString(), anyString());
+        assertFalse(scheduler.registeredTaskIds().contains(1L));
+    }
+
+    private static AdminSchedulerProperties internalProperties() {
+        AdminSchedulerProperties properties = new AdminSchedulerProperties();
+        properties.setMode(AdminSchedulerProperties.MODE_INTERNAL);
+        return properties;
+    }
 }

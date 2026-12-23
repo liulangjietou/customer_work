@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 控制面跨租户操作，调用方统一经 CrossTenantOperations 执行。 -->
+<mapper namespace="com.richard.fyoung.customeradmin.tenant.offboarding.mapper.TenantOffboardingTaskMapper">
+
+    <select id="findActive" resultType="com.richard.fyoung.customeradmin.tenant.offboarding.entity.TenantOffboardingTask">
+        SELECT * FROM sys_tenant_offboarding_task WHERE active_key = #{tenantId}
+    </select>
+
+    <update id="supersede">
+        UPDATE sys_tenant_offboarding_task
+        SET status = 'SUPERSEDED', active_key = NULL,
+            archive_expires_at_ms = CASE WHEN archive_object IS NULL THEN NULL ELSE #{nowMs} END,
+            updated_at_ms = #{nowMs}
+        WHERE id = #{id}
+          AND status IN ('ARCHIVE_FAILED', 'ARCHIVED', 'ARCHIVE_STALE', 'ARCHIVE_EXPIRED')
+    </update>
+
+    <select id="findDueCandidates" resultType="com.richard.fyoung.customeradmin.tenant.offboarding.entity.TenantOffboardingTask">
+        SELECT * FROM sys_tenant_offboarding_task
+        WHERE status IN ('ARCHIVING', 'ERASING')
+          AND next_attempt_at_ms &lt;= #{nowMs}
+          AND (lease_owner IS NULL OR lease_until_ms &lt; #{nowMs})
+        ORDER BY seq
+        LIMIT #{limit}
+    </select>
+
+    <update id="claim">
+        UPDATE sys_tenant_offboarding_task
+        SET lease_owner = #{owner}, lease_until_ms = #{leaseUntilMs}, updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND status IN ('ARCHIVING', 'ERASING')
+          AND next_attempt_at_ms &lt;= #{nowMs}
+          AND (lease_owner IS NULL OR lease_until_ms &lt; #{nowMs})
+    </update>
+
+    <update id="renewLease">
+        UPDATE sys_tenant_offboarding_task
+        SET lease_until_ms = #{leaseUntilMs}
+        WHERE id = #{id} AND lease_owner = #{owner} AND status IN ('ARCHIVING', 'ERASING')
+    </update>
+
+    <update id="completeArchive">
+        UPDATE sys_tenant_offboarding_task
+        SET status = 'ARCHIVED', archive_object = #{archiveObject}, archive_bytes = #{archiveBytes},
+            archive_sha256 = #{archiveSha256}, archived_at_ms = #{archivedAtMs},
+            archive_expires_at_ms = #{archiveExpiresAtMs}, attempts = 0, last_error = NULL,
+            lease_owner = NULL, lease_until_ms = 0, updated_at_ms = #{archivedAtMs}
+        WHERE id = #{id} AND status = 'ARCHIVING' AND lease_owner = #{leaseOwner}
+    </update>
+
+    <update id="markPhaseFailed">
+        UPDATE sys_tenant_offboarding_task
+        SET status = #{status}, attempts = #{attempts}, next_attempt_at_ms = #{nextAttemptAtMs},
+            last_error = #{error}, lease_owner = NULL, lease_until_ms = 0, updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND lease_owner = #{owner} AND status IN ('ARCHIVING', 'ERASING')
+    </update>
+
+    <update id="retry">
+        UPDATE sys_tenant_offboarding_task
+        SET status = #{to}, attempts = 0, next_attempt_at_ms = #{nowMs}, last_error = NULL,
+            updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND status = #{from}
+    </update>
+
+    <update id="recordDownload">
+        UPDATE sys_tenant_offboarding_task
+        SET download_count = download_count + 1, last_downloaded_at_ms = #{nowMs}, updated_at_ms = #{nowMs}
+        WHERE id = #{id}
+    </update>
+
+    <update id="confirmDelivery">
+        UPDATE sys_tenant_offboarding_task
+        SET delivered_at_ms = #{nowMs}, delivered_by_name = #{operator}, updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND status = 'ARCHIVED' AND archive_sha256 = #{sha256}
+          AND delivered_at_ms IS NULL AND archive_expires_at_ms &gt; #{nowMs}
+    </update>
+
+    <!-- 批准绑定具体归档：审批期间重新归档过、交付未确认或归档已到期都不会命中。 -->
+    <update id="approveErase">
+        UPDATE sys_tenant_offboarding_task
+        SET status = 'ERASING', governed_request_id = #{requestId}, governed_tenant_id = #{requestTenantId},
+            attempts = 0, next_attempt_at_ms = #{nowMs}, last_error = NULL, updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND status = 'ARCHIVED' AND archive_sha256 = #{sha256}
+          AND delivered_at_ms IS NOT NULL AND archive_expires_at_ms &gt; #{nowMs}
+    </update>
+
+    <update id="markEraseStarted">
+        UPDATE sys_tenant_offboarding_task
+        SET erase_started_at_ms = #{nowMs}, updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND lease_owner = #{owner} AND status = 'ERASING' AND erase_started_at_ms IS NULL
+    </update>
+
+    <update id="markTenantEraseStarted">
+        UPDATE sys_tenant SET data_erase_started_at_ms = #{nowMs}
+        WHERE tenant_code = #{tenantId} AND status = 'TERMINATED'
+    </update>
+
+    <!-- 编码保留以防复用；名称用于对账，联系信息随业务数据一起清除。 -->
+    <update id="clearTenantContact">
+        UPDATE sys_tenant
+        SET contact_name = NULL, contact_phone = NULL, contact_email = NULL, remark = NULL
+        WHERE tenant_code = #{tenantId} AND data_erase_started_at_ms IS NOT NULL
+    </update>
+
+    <update id="completeErase">
+        UPDATE sys_tenant_offboarding_task
+        SET status = 'ERASED', erased_at_ms = #{nowMs}, receipt_json = #{receiptJson},
+            receipt_sha256 = #{receiptSha256}, attempts = 0, last_error = NULL,
+            lease_owner = NULL, lease_until_ms = 0, updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND lease_owner = #{owner} AND status = 'ERASING' AND erase_started_at_ms IS NOT NULL
+    </update>
+
+    <!-- 擦除进行中不清理，避免失败重试时连归档都没了；到期后下载入口已经拒绝。 -->
+    <select id="findExpiredArchives" resultType="com.richard.fyoung.customeradmin.tenant.offboarding.entity.TenantOffboardingTask">
+        SELECT * FROM sys_tenant_offboarding_task
+        WHERE archive_object IS NOT NULL AND archive_purged_at_ms IS NULL
+          AND archive_expires_at_ms &lt;= #{nowMs}
+          AND status NOT IN ('ERASING', 'ERASE_FAILED')
+        ORDER BY archive_expires_at_ms, seq
+        LIMIT #{limit}
+    </select>
+
+    <update id="markArchivePurged">
+        UPDATE sys_tenant_offboarding_task
+        SET archive_purged_at_ms = #{nowMs},
+            status = CASE WHEN status = 'ARCHIVED' THEN 'ARCHIVE_EXPIRED' ELSE status END,
+            updated_at_ms = #{nowMs}
+        WHERE id = #{id} AND archive_purged_at_ms IS NULL AND status NOT IN ('ERASING', 'ERASE_FAILED')
+    </update>
+
+</mapper>

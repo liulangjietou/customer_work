@@ -10,7 +10,7 @@ export type GovernedChangeStatus =
 
 export interface GovernedChangeVO {
   id: string
-  changeType: 'CONFIG_ROLLBACK' | 'CONFIG_GRAY_RELEASE'
+  changeType: 'CONFIG_ROLLBACK' | 'CONFIG_GRAY_RELEASE' | 'TENANT_ERASE'
   targetKey: string
   payloadHash: string
   makerId: number

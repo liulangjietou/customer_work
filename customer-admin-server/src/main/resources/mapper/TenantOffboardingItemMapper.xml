@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.richard.fyoung.customeradmin.tenant.offboarding.mapper.TenantOffboardingItemMapper">
+
+    <select id="listByTask" resultType="com.richard.fyoung.customeradmin.tenant.offboarding.entity.TenantOffboardingItem">
+        SELECT * FROM sys_tenant_offboarding_item WHERE task_id = #{taskId} ORDER BY id
+    </select>
+
+    <delete id="deleteByTask">
+        DELETE FROM sys_tenant_offboarding_item WHERE task_id = #{taskId}
+    </delete>
+
+    <insert id="upsertResidual">
+        INSERT INTO sys_tenant_offboarding_item
+            (tenant_id, task_id, store_name, item_name, disposition, residual_count, note)
+        VALUES (#{tenantId}, #{taskId}, #{storeName}, #{itemName}, #{disposition}, #{residualCount}, #{note})
+        ON DUPLICATE KEY UPDATE residual_count = VALUES(residual_count)
+    </insert>
+
+</mapper>

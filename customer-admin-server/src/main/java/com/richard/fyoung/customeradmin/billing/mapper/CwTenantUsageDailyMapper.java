@@ -34,10 +34,24 @@ public interface CwTenantUsageDailyMapper extends BaseMapper<CwTenantUsageDaily>
     @Select("SELECT DISTINCT tenant_id FROM cw_tenant_usage_daily WHERE stat_date = #{statDate}")
     List<String> findTenantIdsByDate(@Param("statDate") LocalDate statDate);
 
-    /** 串行锁内按自然日整体重建，确保已删除调用或迟到数据能被正确反映。 */
+    /**
+     * 串行锁内按自然日整体重建，确保已删除调用或迟到数据能被正确反映。
+     * 已开始擦除的退租租户除外：来源调用记录正被删除，重建只会清空已出的账单。
+     */
     @InterceptorIgnore(tenantLine = "1")
-    @Delete("DELETE FROM cw_tenant_usage_daily WHERE stat_date = #{statDate}")
+    @Delete("DELETE FROM cw_tenant_usage_daily WHERE stat_date = #{statDate} AND tenant_id NOT IN "
+        + "(SELECT tenant_code FROM sys_tenant WHERE data_erase_started_at_ms IS NOT NULL)")
     int deleteByStatDate(@Param("statDate") LocalDate statDate);
+
+    /** 账单已冻结、不再随来源重建的退租租户；加锁读取最新提交，不受事务快照影响。 */
+    @InterceptorIgnore(tenantLine = "1")
+    @Select("SELECT tenant_code FROM sys_tenant WHERE data_erase_started_at_ms IS NOT NULL FOR SHARE")
+    List<String> findFrozenTenantIds();
+
+    @InterceptorIgnore(tenantLine = "1")
+    @Select("SELECT COUNT(*) FROM cw_tenant_usage_daily "
+        + "WHERE tenant_id = #{tenantId} AND stat_date = #{statDate}")
+    long countByTenantAndDate(@Param("tenantId") String tenantId, @Param("statDate") LocalDate statDate);
 
     /** 读取某天账单事实；tenantId 为空仅供内部跨租户校验。 */
     @InterceptorIgnore(tenantLine = "1")

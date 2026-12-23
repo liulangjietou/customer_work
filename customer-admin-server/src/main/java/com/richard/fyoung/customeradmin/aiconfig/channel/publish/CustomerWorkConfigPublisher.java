@@ -63,9 +63,11 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -87,6 +89,8 @@ public class CustomerWorkConfigPublisher {
 
     private static final String CODE_PUBLISH_FAIL = "RUNTIME-PUBLISH-FAIL";
     private static final String CODE_PROBE_BLOCK = "RUNTIME-PUBLISH-PROBE-BLOCK";
+    private static final int REMOVE_VERIFY_ATTEMPTS = 10;
+    private static final long REMOVE_VERIFY_INTERVAL_MS = 300L;
     private final AiChannelBindingMapper channelBindingMapper;
     private final AiAgentMapper agentMapper;
     private final ModelConfigAccess modelConfigAccess;
@@ -976,6 +980,42 @@ public class CustomerWorkConfigPublisher {
         } catch (Exception e) {
             throw new IllegalStateException("serialize runtime config failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 退租擦除：删除该租户当前与历史的运行时配置并读回确认，返回仍存在的数量。
+     *
+     * <p>只接受以本租户后缀结尾的 dataId。历史 dataId 取自该租户自己的发布任务；
+     * 租户访问快照走独立 dataId，不经过这里，它必须保留以继续拒绝访问。</p>
+     */
+    public long removeTenantConfigs(String tenantCode, List<String> publishedDataIds) throws Exception {
+        String current = grayDataId(tenantCode);
+        String suffix = current.substring(properties.getNacos().getDataId().length());
+        Set<String> dataIds = new LinkedHashSet<>();
+        dataIds.add(current);
+        publishedDataIds.stream().filter(dataId -> dataId.endsWith(suffix)).forEach(dataIds::add);
+        long remaining = 0;
+        for (String dataId : dataIds) {
+            configService().removeConfig(dataId, properties.getNacos().getGroup());
+            if (stillExists(dataId)) {
+                remaining++;
+            }
+        }
+        log.info("tenant runtime configs removed, tenantCode={}, dataIds={}, remaining={}",
+            tenantCode, dataIds.size(), remaining);
+        return remaining;
+    }
+
+    /** Nacos 删除后服务端缓存有短暂延迟，读回时留出几次机会。 */
+    private boolean stillExists(String dataId) throws Exception {
+        RuntimePublishProperties.Nacos nacos = properties.getNacos();
+        for (int attempt = 0; attempt < REMOVE_VERIFY_ATTEMPTS; attempt++) {
+            if (configService().getConfig(dataId, nacos.getGroup(), nacos.getTimeoutMs()) == null) {
+                return false;
+            }
+            Thread.sleep(REMOVE_VERIFY_INTERVAL_MS);
+        }
+        return true;
     }
 
     /** 懒初始化并复用单个 ConfigService（与 NacosSkillPublisher 一致）。 */

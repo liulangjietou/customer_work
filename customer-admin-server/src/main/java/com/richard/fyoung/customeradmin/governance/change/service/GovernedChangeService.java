@@ -2,6 +2,7 @@ package com.richard.fyoung.customeradmin.governance.change.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.richard.fyoung.customerwork.safety.tenant.CrossTenantOperations;
 import com.richard.fyoung.customeradmin.common.exception.BizException;
 import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customeradmin.governance.change.GovernanceProperties;
@@ -122,8 +123,24 @@ public class GovernedChangeService {
             id, TenantContext.require(), checkerId, checkerName, reason));
     }
 
-    private GovernedChangeVO submit(GovernedChangeType type, String targetKey, Object payload,
-                                    Long makerId, String makerName) {
+    /** 同一目标是否已有等待复核的请求；目标键全局唯一，发起人可能处在另一个租户视角，故跨租户查。 */
+    public boolean hasPending(GovernedChangeType type, String targetKey) {
+        return CrossTenantOperations.execute(() -> requestMapper.selectCount(
+            new LambdaQueryWrapper<AiGovernedChangeRequest>()
+                .eq(AiGovernedChangeRequest::getChangeType, type.name())
+                .eq(AiGovernedChangeRequest::getTargetKey, targetKey)
+                .eq(AiGovernedChangeRequest::getStatus, GovernedChangeStatus.PENDING.name())
+                .gt(AiGovernedChangeRequest::getExpiresAt, LocalDateTime.now()))) > 0;
+    }
+
+    /**
+     * 提交一项变更等待另一名管理员复核。
+     *
+     * @param targetKey 稳定目标键，复核人在审批列表里据此辨认对象
+     * @param payload   类型化执行载荷，不得含凭据；由同类型的执行器反序列化
+     */
+    public GovernedChangeVO submit(GovernedChangeType type, String targetKey, Object payload,
+                                   Long makerId, String makerName) {
         if (makerId == null) {
             throw new BizException(ResultCode.UNAUTHORIZED);
         }
