@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -181,6 +182,22 @@ class HarnessMemorySyncServiceTest {
         assertEquals("新画像\n\n日记", serviceB.view(SUBJECT));
     }
 
+    /** 同步途中后台任务又往同一个文件追加：不能覆盖新内容，下一次同步也不能把已保存的部分再追加一遍。 */
+    @Test
+    void appendedWhileSaving_shouldNotDuplicateSavedPart() throws IOException {
+        write(serviceA, "ns/memory/a.md", "一\n");
+        serviceA.sync(SUBJECT);
+        write(serviceA, "ns/memory/a.md", "一\n二\n");
+        store.beforeSave = () -> writeUnchecked(serviceA, "ns/memory/a.md", "一\n二\n三\n");
+
+        serviceA.sync(SUBJECT);
+        assertEquals("一\n二\n三\n", read(serviceA, "ns/memory/a.md"));
+        serviceA.sync(SUBJECT);
+
+        assertEquals("一\n二\n三", serviceA.view(SUBJECT));
+        assertEquals("一\n二\n三\n", read(serviceA, "ns/memory/a.md"));
+    }
+
     @Test
     void erasedWhileOtherReplicaIsSaving_shouldStayErased() throws IOException {
         write(serviceA, "ns/MEMORY.md", "住址");
@@ -288,6 +305,14 @@ class HarnessMemorySyncServiceTest {
         CustomerWorkProperties properties = new CustomerWorkProperties();
         properties.getHarness().setWorkspaceDir(workspace.toString());
         return new HarnessMemorySyncService(store, properties);
+    }
+
+    private static void writeUnchecked(HarnessMemorySyncService service, String file, String content) {
+        try {
+            write(service, file, content);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private void syncBoth() {

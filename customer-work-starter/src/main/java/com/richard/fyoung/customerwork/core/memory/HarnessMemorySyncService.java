@@ -155,7 +155,7 @@ public class HarnessMemorySyncService {
                     "HARNESS-MEMORY-CONFLICT", scopeId, merge.conflicts().size());
             }
         }
-        writeMarker(workspace, new SyncMarker(version, applyMerged(workspace, base, local, merge.files())));
+        writeMarker(workspace, new SyncMarker(version, applyMerged(workspace, local, merge.files())));
         return true;
     }
 
@@ -275,10 +275,10 @@ public class HarnessMemorySyncService {
     /**
      * 把合并结果写到本机，返回各文件新的合并基准。
      *
-     * <p>框架的后台任务可能在读取之后又写了某个文件。这样的文件不覆盖，并沿用原来的基准，
-     * 下一次同步会把它当作本机改动重新合并。</p>
+     * <p>框架的后台任务可能在读取之后又写了某个文件。这样的文件不覆盖，并以读取时的内容为基准：
+     * 那部分已经并入存储，下一次同步只应合并之后新写的内容。</p>
      */
-    private Map<String, String> applyMerged(Path workspace, Map<String, String> base, Map<String, String> local,
+    private Map<String, String> applyMerged(Path workspace, Map<String, String> local,
                                             Map<String, String> merged) throws IOException {
         Map<String, String> current = readLocal(workspace);
         Map<String, String> applied = new TreeMap<>(merged);
@@ -288,8 +288,8 @@ public class HarnessMemorySyncService {
         for (String path : paths) {
             String target = merged.get(path);
             if (!Objects.equals(current.get(path), local.get(path))) {
-                if (base.containsKey(path)) {
-                    applied.put(path, base.get(path));
+                if (local.containsKey(path)) {
+                    applied.put(path, local.get(path));
                 } else {
                     applied.remove(path);
                 }
