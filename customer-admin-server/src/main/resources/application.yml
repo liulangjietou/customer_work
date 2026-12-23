@@ -118,6 +118,21 @@ admin:
     # 关掉等于跨租户数据完全打通，而本系统的登录用户可能来自不同租户。
     # 单租户部署也不必关——所有数据都在同一个 tenant_id 下，过滤条件恒真，行为与关掉一致。
     enabled: ${ADMIN_TENANT_ENABLED:true}
+  # 退租归档与擦除。归档包与附件共用 MINIO_* 端点，存放在独立桶；其余默认值见 TenantOffboardingProperties。
+  tenant-offboarding:
+    worker-enabled: ${ADMIN_TENANT_OFFBOARDING_WORKER_ENABLED:true}
+    archive-retention-days: ${ADMIN_TENANT_OFFBOARDING_RETENTION_DAYS:30}
+    erase-quiet-period-minutes: ${ADMIN_TENANT_OFFBOARDING_QUIET_MINUTES:60}
+    archive-bucket: ${ADMIN_TENANT_OFFBOARDING_BUCKET:customer-admin-offboarding}
+    # 必须与客服端的同名环境变量一致，否则客服端附件不会被归档和擦除
+    customer-attachment-bucket: ${CUSTOMER_WORK_ATTACHMENT_BUCKET:customer-work-attachments}
+    # 客服端 Redis，默认与后台同一实例；分开部署时必须单独配置
+    customer-redis:
+      enabled: ${ADMIN_TENANT_OFFBOARDING_REDIS_ENABLED:true}
+      host: ${ADMIN_TENANT_OFFBOARDING_REDIS_HOST:${admin.redis.host}}
+      port: ${ADMIN_TENANT_OFFBOARDING_REDIS_PORT:${admin.redis.port}}
+      password: ${ADMIN_TENANT_OFFBOARDING_REDIS_PASSWORD:${admin.redis.password}}
+      session-key-prefix: ${REDIS_KEY_PREFIX:customer-work}
   # 对外开放部署总开关。打开后：内部运维工具（SQL 客户端/账号本/开发者工具箱）的菜单与接口
   # 一并下架、发码强制图形验证码、审核通过不允许并入平台自用的 default 租户。
   # （邮箱与邮箱验证码不在其中：它们无条件强制，与本开关无关）

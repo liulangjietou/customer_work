@@ -38,6 +38,9 @@
           AND model.status = 1
           AND model.lifecycle_status = 'ACTIVE'
           AND (health.next_probe_at IS NULL OR health.next_probe_at &lt;= NOW())
+          AND NOT EXISTS (
+              SELECT 1 FROM sys_tenant t
+              WHERE t.tenant_code = model.tenant_id AND t.status = 'TERMINATED')
         ORDER BY COALESCE(health.next_probe_at, model.create_time), model.id
         LIMIT #{limit}
     </select>

@@ -70,7 +70,6 @@ public class UsageAggregationService {
         List<UsageAggregate> rows = sourceMaxCallLogId == 0L ? List.of()
             : CrossTenantOperations.execute(() -> sourceProvider.get().mapper()
                 .aggregate(null, window.fromMs(), window.toMs(), sourceMaxCallLogId));
-        rows = rows == null ? List.of() : rows;
 
         Set<String> affectedTenants = new LinkedHashSet<>();
         List<String> previousTenantIds = usageMapper.findTenantIdsByDate(target);
@@ -79,12 +78,17 @@ public class UsageAggregationService {
         }
 
         usageMapper.deleteByStatDate(target);
+        // 删除语句已锁住 sys_tenant，此后擦除标记在本事务结束前无法提交，读到的冻结集合与删除时一致
+        Set<String> frozenTenants = Set.copyOf(usageMapper.findFrozenTenantIds());
+        affectedTenants.removeAll(frozenTenants);
+        rows = withoutFrozen(rows, frozenTenants);
         for (UsageAggregate row : rows) {
             String tenantId = canonicalTenant(row.getTenantId());
             affectedTenants.add(tenantId);
             insert(row, tenantId, target, sourceMaxCallLogId);
         }
-        verifySnapshot(rows, usageMapper.listByDate(null, target), target, sourceMaxCallLogId);
+        verifySnapshot(rows, withoutFrozen(usageMapper.listByDate(null, target), frozenTenants),
+            target, sourceMaxCallLogId);
 
         if (!affectedTenants.isEmpty()) {
             eventPublisher.publishEvent(new UsageAggregationCompletedEvent(target, affectedTenants));
@@ -92,6 +96,11 @@ public class UsageAggregationService {
         log.info("usage aggregation done, date={}, sourceMaxCallLogId={}, rows={}, tenants={}",
             target, sourceMaxCallLogId, rows.size(), affectedTenants.size());
         return rows.size();
+    }
+
+    private List<UsageAggregate> withoutFrozen(List<UsageAggregate> rows, Set<String> frozenTenants) {
+        return rows == null ? List.of() : rows.stream()
+            .filter(row -> !frozenTenants.contains(canonicalTenant(row.getTenantId()))).toList();
     }
 
     private void insert(UsageAggregate row, String tenantId, LocalDate statDate,

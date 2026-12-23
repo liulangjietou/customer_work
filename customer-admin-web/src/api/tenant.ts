@@ -1,4 +1,5 @@
-import { request } from './request'
+import { download, request } from './request'
+import type { GovernedChangeVO } from './governance'
 
 // 租户管理 API，与 admin-server /api/tenant/** 契约对应。
 // 除 current-view 外全部要求控制面角色与对应权限点，后端会二次校验调用者身份。
@@ -56,6 +57,45 @@ export interface TenantAccessDeliveryVO {
   publishedAtMs: number | null
 }
 
+export interface TenantOffboardingItemVO {
+  storeName: string
+  itemName: string
+  disposition: string
+  archivedCount: number | null
+  archivedBytes: number | null
+  archivedSha256: string | null
+  residualCount: number | null
+  note: string | null
+}
+
+/** 退租归档与擦除进度。 */
+export interface TenantOffboardingVO {
+  taskId: string
+  tenantId: string
+  status: string
+  requestedByName: string | null
+  createdAtMs: number
+  archiveBytes: number | null
+  archiveSha256: string | null
+  archivedAtMs: number | null
+  archiveExpiresAtMs: number | null
+  archiveAvailable: boolean
+  downloadCount: number | null
+  lastDownloadedAtMs: number | null
+  deliveredAtMs: number | null
+  deliveredByName: string | null
+  governedRequestId: string | null
+  eraseStartedAtMs: number | null
+  erasedAtMs: number | null
+  receiptJson: string | null
+  receiptSha256: string | null
+  attempts: number | null
+  lastError: string | null
+  /** 当前还不能申请擦除的原因；空数组表示可以申请。 */
+  eraseBlockers: string[]
+  items: TenantOffboardingItemVO[]
+}
+
 /** 当前登录用户的租户视角，前端据此决定是否渲染租户切换器。 */
 export interface TenantViewVO {
   userTenantId: string | null
@@ -101,6 +141,37 @@ export function getTenantAccessDelivery(id: number) {
     method: 'get',
     suppressErrorMessage: true,
   })
+}
+
+/** 尚未发起过归档时返回 null。 */
+export function getTenantOffboarding(id: number) {
+  return request<TenantOffboardingVO | null>({
+    url: `/tenant/${id}/offboarding`,
+    method: 'get',
+    suppressErrorMessage: true,
+  })
+}
+
+export function startTenantArchive(id: number) {
+  return request<TenantOffboardingVO>({ url: `/tenant/${id}/offboarding/archive`, method: 'post' })
+}
+
+/** 归档包可能很大，不套用普通接口的超时。 */
+export function downloadTenantArchive(id: number, fallbackFilename: string) {
+  return download({ url: `/tenant/${id}/offboarding/archive/download`, method: 'get', timeout: 0 }, fallbackFilename)
+}
+
+export function confirmTenantArchiveDelivery(id: number, sha256: string) {
+  return request<TenantOffboardingVO>({ url: `/tenant/${id}/offboarding/delivery`, method: 'post', data: { sha256 } })
+}
+
+/** 只提交双人复核申请，复核通过后才会擦除。 */
+export function applyTenantErase(id: number, reason: string) {
+  return request<GovernedChangeVO>({ url: `/tenant/${id}/offboarding/erase`, method: 'post', data: { reason } })
+}
+
+export function retryTenantOffboarding(id: number) {
+  return request<TenantOffboardingVO>({ url: `/tenant/${id}/offboarding/retry`, method: 'post' })
 }
 
 export function deleteTenant(id: number) {

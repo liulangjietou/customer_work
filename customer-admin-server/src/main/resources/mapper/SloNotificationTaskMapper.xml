@@ -17,8 +17,11 @@
             resultType="com.richard.fyoung.customeradmin.slo.entity.SloNotificationTask">
         SELECT *
         FROM ai_slo_notification_task
-        WHERE (status = 'PENDING' AND next_attempt_at_ms &lt;= #{nowMs})
-           OR (status = 'PROCESSING' AND lease_until_ms &lt; #{nowMs})
+        WHERE ((status = 'PENDING' AND next_attempt_at_ms &lt;= #{nowMs})
+            OR (status = 'PROCESSING' AND lease_until_ms &lt; #{nowMs}))
+          AND NOT EXISTS (
+              SELECT 1 FROM sys_tenant t
+              WHERE t.tenant_code = ai_slo_notification_task.tenant_id AND t.status = 'TERMINATED')
         ORDER BY created_at_ms, id
         LIMIT #{limit}
     </select>

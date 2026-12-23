@@ -63,6 +63,8 @@ public class ModelExperimentLifecycleService {
                 new LambdaQueryWrapper<AiModelExperiment>()
                     .in(AiModelExperiment::getStatus,
                         ModelExperimentStatus.DRAFT.name(), ModelExperimentStatus.RUNNING.name())
+                    .notExists("SELECT 1 FROM sys_tenant t WHERE t.tenant_code = ai_model_experiment.tenant_id "
+                        + "AND t.status = 'TERMINATED'")
                     .orderByAsc(AiModelExperiment::getExpiresAt)))
             .stream().map(item -> new LifecycleTarget(item.getId(), item.getTenantId())).toList();
     }

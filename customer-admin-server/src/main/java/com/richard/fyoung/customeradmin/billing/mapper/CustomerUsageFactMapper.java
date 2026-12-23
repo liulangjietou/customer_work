@@ -84,4 +84,19 @@ public interface CustomerUsageFactMapper {
                                    @Param("fromMs") long fromMs,
                                    @Param("toMs") long toMs,
                                    @Param("maxCallLogId") long maxCallLogId);
+
+    /** 租户最后一次含 MODEL 分段的调用时间；没有调用时为空。 */
+    @InterceptorIgnore(tenantLine = "1")
+    @Select("""
+        SELECT MAX(l.start_time)
+          FROM cw_agent_call_log l
+         WHERE l.tenant_id = #{tenantId}
+           AND EXISTS (
+               SELECT 1 FROM cw_agent_call_segment s
+                WHERE s.call_log_id = l.id
+                  AND s.tenant_id = l.tenant_id
+                  AND s.kind = 'MODEL'
+           )
+        """)
+    Long lastModelCallAt(@Param("tenantId") String tenantId);
 }

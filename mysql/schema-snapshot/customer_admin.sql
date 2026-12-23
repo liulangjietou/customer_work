@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/migration 的全部迁移后逐表导出，
 --           自增当前值已抹除。
--- 对应版本：Flyway V116
+-- 对应版本：Flyway V117
 -- 真源：customer-admin-server/src/main/resources/db/migration/
 --       改结构一律新增迁移，改本文件不会生效。
 -- 内容：全部表结构 + 迁移写入的系统种子数据（菜单权限树、角色、默认租户、admin 账号等）。
@@ -2242,6 +2242,7 @@ CREATE TABLE `sys_tenant` (
   `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除：0正常 / 1删除',
   `access_epoch` bigint NOT NULL DEFAULT '0' COMMENT '访问版本；冻结、恢复、退租或主动撤权时递增',
+  `data_erase_started_at_ms` bigint DEFAULT NULL COMMENT '开始擦除业务数据的时间；非空后日账单不再重建该租户，避免按已删除的调用记录清空历史账单',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_sys_tenant_code` (`tenant_code`),
   KEY `idx_sys_tenant_status` (`status`)
@@ -2280,6 +2281,68 @@ CREATE TABLE `sys_tenant_access_publish_task` (
   KEY `idx_tenant_access_publish_due` (`status`,`next_attempt_at_ms`,`lease_until_ms`),
   KEY `idx_tenant_access_publish_tenant` (`tenant_id`,`seq`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='租户访问快照可靠发布任务';
+
+-- ----------------------------------------------------------------------------
+-- sys_tenant_offboarding_item
+-- ----------------------------------------------------------------------------
+CREATE TABLE `sys_tenant_offboarding_item` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '退租租户编码',
+  `task_id` varchar(36) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'sys_tenant_offboarding_task.id',
+  `store_name` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '存储位置',
+  `item_name` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '表名或对象分组名',
+  `disposition` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ERASE 归档后擦除 / RETAIN 归档但保留 / ERASE_ONLY 只擦除',
+  `archived_count` bigint NOT NULL DEFAULT '0' COMMENT '归档的行数或对象数',
+  `archived_bytes` bigint NOT NULL DEFAULT '0' COMMENT '归档内容字节数',
+  `archived_sha256` char(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '归档内容 SHA-256，擦除前据此核对数据没有变化',
+  `residual_count` bigint DEFAULT NULL COMMENT '擦除后复查仍存在的数量；空表示未擦除',
+  `note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '保留理由或补充说明',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_offboarding_item` (`task_id`,`store_name`,`item_name`),
+  KEY `idx_tenant_offboarding_item_tenant` (`tenant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='租户退租数据清单';
+
+-- ----------------------------------------------------------------------------
+-- sys_tenant_offboarding_task
+-- ----------------------------------------------------------------------------
+CREATE TABLE `sys_tenant_offboarding_task` (
+  `id` varchar(36) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `seq` bigint NOT NULL AUTO_INCREMENT COMMENT '严格写入顺序',
+  `tenant_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '退租租户编码',
+  `active_key` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '当前有效任务写租户编码，被新归档取代后置空；唯一键保证同租户只有一个有效任务',
+  `status` varchar(24) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ARCHIVING/ARCHIVE_FAILED/ARCHIVED/ARCHIVE_STALE/ARCHIVE_EXPIRED/SUPERSEDED/ERASING/ERASE_FAILED/ERASED',
+  `requested_by` bigint DEFAULT NULL COMMENT '发起人ID',
+  `requested_by_name` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '发起人账号快照',
+  `archive_object` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '归档包对象键',
+  `archive_bytes` bigint DEFAULT NULL COMMENT '归档包字节数',
+  `archive_sha256` char(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '归档包 SHA-256',
+  `archived_at_ms` bigint DEFAULT NULL COMMENT '归档完成时间',
+  `archive_expires_at_ms` bigint DEFAULT NULL COMMENT '归档包到期时间，到期后不可下载并被删除',
+  `archive_purged_at_ms` bigint DEFAULT NULL COMMENT '归档包实际删除时间',
+  `download_count` int NOT NULL DEFAULT '0' COMMENT '下载次数',
+  `last_downloaded_at_ms` bigint DEFAULT NULL COMMENT '最近下载时间',
+  `delivered_at_ms` bigint DEFAULT NULL COMMENT '确认客户已收到完整归档的时间',
+  `delivered_by_name` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '确认交付的账号快照',
+  `governed_request_id` varchar(36) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '批准擦除的双人复核请求ID',
+  `governed_tenant_id` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '复核请求所在租户',
+  `erase_started_at_ms` bigint DEFAULT NULL COMMENT '核对通过、开始删除的时间；非空表示已有数据被删除',
+  `erased_at_ms` bigint DEFAULT NULL COMMENT '擦除完成时间',
+  `receipt_json` mediumtext COLLATE utf8mb4_unicode_ci COMMENT '擦除回执',
+  `receipt_sha256` char(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '擦除回执 SHA-256，同时写入治理审计链',
+  `attempts` int NOT NULL DEFAULT '0' COMMENT '当前阶段失败次数',
+  `next_attempt_at_ms` bigint NOT NULL DEFAULT '0',
+  `lease_owner` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `lease_until_ms` bigint NOT NULL DEFAULT '0',
+  `last_error` varchar(1000) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at_ms` bigint NOT NULL,
+  `updated_at_ms` bigint NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_offboarding_seq` (`seq`),
+  UNIQUE KEY `uk_tenant_offboarding_active` (`active_key`),
+  KEY `idx_tenant_offboarding_tenant` (`tenant_id`,`seq`),
+  KEY `idx_tenant_offboarding_due` (`status`,`next_attempt_at_ms`,`lease_until_ms`),
+  KEY `idx_tenant_offboarding_expiry` (`archive_purged_at_ms`,`archive_expires_at_ms`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='租户退租归档与擦除任务';
 
 -- ----------------------------------------------------------------------------
 -- sys_user
@@ -2596,7 +2659,9 @@ INSERT INTO `sys_permission` (`id`, `parent_id`, `perm_name`, `perm_code`, `type
   (271, 130, '售后处理', 'after-sales', 1, '/ticket/after-sales', 'RefreshLeft', 'library', 3, NULL, NULL, 0),
   (272, 271, '查看售后处理', 'after-sales:view', 2, NULL, NULL, 'library', 1, NULL, NULL, 0),
   (273, 271, '处理售后申请与发票', 'after-sales:handle', 2, NULL, NULL, 'library', 2, NULL, NULL, 0),
-  (274, 271, '审批退款', 'after-sales:approve', 2, NULL, NULL, 'library', 3, NULL, NULL, 0);
+  (274, 271, '审批退款', 'after-sales:approve', 2, NULL, NULL, 'library', 3, NULL, NULL, 0),
+  (275, 220, '退租归档与擦除', 'tenant:offboard', 2, NULL, NULL, 'library', 4, NULL, NULL, 0),
+  (276, 220, '下载退租归档', 'tenant:archive-download', 2, NULL, NULL, 'library', 5, NULL, NULL, 0);
 
 -- ----------------------------------------------------------------------------
 -- sys_role · 系统种子数据
@@ -2684,8 +2749,8 @@ INSERT INTO `sys_role_permission` (`id`, `role_id`, `permission_id`, `tenant_id`
 -- ----------------------------------------------------------------------------
 -- sys_tenant · 系统种子数据
 -- ----------------------------------------------------------------------------
-INSERT INTO `sys_tenant` (`id`, `tenant_code`, `tenant_name`, `status`, `contact_name`, `contact_phone`, `contact_email`, `remark`, `expire_time`, `create_by`, `update_by`, `deleted`, `access_epoch`) VALUES
-  (1, 'default', '默认租户', 'ACTIVE', NULL, NULL, NULL, '升级前的存量数据归属，等价于原单租户系统', NULL, NULL, NULL, 0, 0);
+INSERT INTO `sys_tenant` (`id`, `tenant_code`, `tenant_name`, `status`, `contact_name`, `contact_phone`, `contact_email`, `remark`, `expire_time`, `create_by`, `update_by`, `deleted`, `access_epoch`, `data_erase_started_at_ms`) VALUES
+  (1, 'default', '默认租户', 'ACTIVE', NULL, NULL, NULL, '升级前的存量数据归属，等价于原单租户系统', NULL, NULL, NULL, 0, 0, NULL);
 
 -- ----------------------------------------------------------------------------
 -- sys_user · 系统种子数据

@@ -13,6 +13,9 @@
         WHERE status IN ('PUBLISHING', 'OBSERVING', 'REEVALUATING')
           AND next_action_at_ms &lt;= #{nowMs}
           AND (lease_until_ms IS NULL OR lease_until_ms &lt; #{nowMs})
+          AND NOT EXISTS (
+              SELECT 1 FROM sys_tenant t
+              WHERE t.tenant_code = ai_agent_improvement_case.tenant_id AND t.status = 'TERMINATED')
         ORDER BY next_action_at_ms, id
         LIMIT #{limit}
     </select>

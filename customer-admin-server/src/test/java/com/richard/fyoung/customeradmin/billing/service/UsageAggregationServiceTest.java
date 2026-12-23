@@ -79,6 +79,29 @@ class UsageAggregationServiceTest {
             eventCaptor.getValue().tenantIds());
     }
 
+    /** 擦除已开始的租户，调用日志正在被删除；此时重建会把保留的账单改小甚至清空。 */
+    @Test
+    void aggregate_shouldLeaveBillsOfErasingTenantUntouched() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        UsageAggregate active = usage("tenant-a", "model-1", "CNY", "1.00000000000000");
+        UsageAggregate erasing = usage("tenant-gone", "model-1", "CNY", "0.10000000000000");
+        when(usageMapper.lockAggregationDate(date)).thenReturn(date);
+        when(usageMapper.findFrozenTenantIds()).thenReturn(List.of("tenant-gone"));
+        when(usageMapper.findTenantIdsByDate(date)).thenReturn(List.of());
+        when(sourceMapper.maxCallLogId(isNull(), anyLong(), anyLong())).thenReturn(9L);
+        when(sourceMapper.aggregate(isNull(), anyLong(), anyLong(), org.mockito.ArgumentMatchers.eq(9L)))
+            .thenReturn(List.of(active, erasing));
+        when(usageMapper.insert(any(CwTenantUsageDaily.class))).thenReturn(1);
+        UsageAggregate kept = persisted(usage("tenant-gone", "model-1", "CNY", "8.00000000000000"), 3L);
+        when(usageMapper.listByDate(null, date)).thenReturn(List.of(persisted(active, 9L), kept));
+
+        service.aggregate(date);
+
+        ArgumentCaptor<CwTenantUsageDaily> inserted = ArgumentCaptor.forClass(CwTenantUsageDaily.class);
+        verify(usageMapper).insert(inserted.capture());
+        assertEquals("tenant-a", inserted.getValue().getTenantId());
+    }
+
     @Test
     void aggregate_shouldDeleteStaleBillAndNotPublishWhenSourceAndPreviousBillAreEmpty() {
         LocalDate date = LocalDate.of(2026, 8, 10);

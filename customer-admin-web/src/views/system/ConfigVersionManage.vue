@@ -161,6 +161,7 @@ async function submitGray() {
 const CHANGE_LABELS: Record<string, string> = {
   CONFIG_ROLLBACK: '安全回滚',
   CONFIG_GRAY_RELEASE: '安全灰度',
+  TENANT_ERASE: '擦除退租数据',
 }
 
 const APPROVAL_STATUS_TYPES: Record<string, 'info' | 'success' | 'danger' | 'warning'> = {
@@ -176,7 +177,9 @@ async function decide(row: GovernedChangeVO, decision: 'approve' | 'reject') {
   }
   await decisionMutation.run(row.id, async isCurrent => {
     const { value } = await ElMessageBox.prompt(
-      decision === 'approve' ? '确认复核通过并执行该变更？' : '确认拒绝该变更？',
+      decision === 'reject' ? '确认拒绝该变更？'
+        : row.changeType === 'TENANT_ERASE' ? `复核通过后将永久删除租户 ${row.targetKey.split(':')[1]} 的业务数据，不能恢复。`
+          : '确认复核通过并执行该变更？',
       decision === 'approve' ? '复核通过' : '拒绝变更',
       { inputPlaceholder: '请填写复核依据', inputValidator: (text) => !!text?.trim() || '复核理由不能为空' },
     )
@@ -184,8 +187,9 @@ async function decide(row: GovernedChangeVO, decision: 'approve' | 'reject') {
     if (decision === 'approve') await approveGovernedChange(row.id, value)
     else await rejectGovernedChange(row.id, value)
   }, async () => {
-    ElMessage.success(decision === 'approve'
-      ? '复核通过，变更已进入执行终态；运行时发布仍以 ACK APPLIED 为准' : '变更已拒绝')
+    ElMessage.success(decision === 'reject' ? '变更已拒绝'
+      : row.changeType === 'TENANT_ERASE' ? '复核通过，已开始擦除；结果以租户管理中的回执为准'
+        : '复核通过，变更已进入执行终态；运行时发布仍以 ACK APPLIED 为准')
     await loadApprovals()
     if (decision === 'approve') await loadList()
   })

@@ -195,6 +195,13 @@ public class ScheduledTaskScheduler implements DisposableBean {
             return;
         }
         try {
+            // 必须早于认领：认领会写入一行租户数据，使退租归档失效，或在擦除后重新长出数据
+            if (tenantId != null && taskMapper.countTerminatedTenant(tenantId) > 0) {
+                cancel(taskId);
+                log.info("internal scheduler cancelled task of terminated tenant, taskId={}, taskCode={}",
+                    taskId, taskCode);
+                return;
+            }
             if (scheduledFireTime == null
                 || !claimStore.claim(tenantId, taskId, taskCode, scheduledFireTime)) {
                 log.info("internal scheduler skip globally claimed run, taskId={}, taskCode={}, fireTime={}",

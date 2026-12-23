@@ -9,6 +9,9 @@
         WHERE enabled = 1
           AND next_evaluation_at_ms &lt;= #{nowMs}
           AND (evaluation_lease_owner IS NULL OR evaluation_lease_until_ms &lt; #{nowMs})
+          AND NOT EXISTS (
+              SELECT 1 FROM sys_tenant t
+              WHERE t.tenant_code = ai_slo_policy.tenant_id AND t.status = 'TERMINATED')
         ORDER BY next_evaluation_at_ms, id
         LIMIT #{limit}
     </select>
