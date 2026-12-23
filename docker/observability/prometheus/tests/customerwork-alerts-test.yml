@@ -74,3 +74,17 @@ tests:
           - { labels: '{alertname="CustomerWorkRefundWriteBackStuck", job="stuck"}', value: 1 }
           - { labels: '{alertname="CustomerWorkWsBroadcastUnsubscribed", job="app", instance="b"}', value: 1 }
           - { labels: '{alertname="CustomerWorkWsBroadcastFailures", job="app"}', value: 1 }
+  # 知识检索触顶：启动时已注册为 0，第一次触顶就要告警；没触顶的不告警。
+  - interval: 1m
+    input_series:
+      - series: 'customerwork_knowledge_vector_search_seconds_count{job="big",result="truncated"}'
+        values: '0x15 1x25'
+      - series: 'customerwork_knowledge_vector_search_seconds_count{job="small",result="truncated"}'
+        values: '0x40'
+      - series: 'customerwork_knowledge_vector_search_seconds_count{job="small",result="complete"}'
+        values: '0+5x40'
+    promql_expr_test:
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - { labels: '{alertname="CustomerWorkKnowledgeSearchTruncated", job="big"}', value: 1 }

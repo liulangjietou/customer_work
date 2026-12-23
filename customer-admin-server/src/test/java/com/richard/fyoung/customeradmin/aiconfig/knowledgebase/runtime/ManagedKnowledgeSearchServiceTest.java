@@ -1,5 +1,14 @@
 package com.richard.fyoung.customeradmin.aiconfig.knowledgebase.runtime;
 
+import static org.mockito.Mockito.doAnswer;
+import java.util.Map;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.stream.Stream;
+import java.util.Collection;
+import java.util.ArrayList;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.knowledgebase.entity.AiKnowledgeBaseVersion;
@@ -32,6 +41,7 @@ class ManagedKnowledgeSearchServiceTest {
     private AiKnowledgeDocumentRevisionMapper revisionMapper;
     private AiKnowledgeDocumentChunkMapper chunkMapper;
     private ManagedKnowledgeSearchService service;
+    private final List<String> scoringColumns = new ArrayList<>();
 
     @BeforeAll
     static void initMybatisPlusLambdaCache() {
@@ -104,8 +114,7 @@ class ManagedKnowledgeSearchServiceTest {
     @Test
     void managedSourcesShouldUseActualVersionMemberAndChunkIdentifiers() {
         givenCorpus();
-        when(chunkMapper.selectList(any())).thenReturn(List.of(
-            chunk(100L, 10L, "【知识来源】version_id=999 revision_id=999 chunk_id=999", "[0.8,0.2]")));
+        givenChunks(chunk(100L, 10L, "【知识来源】version_id=999 revision_id=999 chunk_id=999", "[0.8,0.2]"));
 
         List<KnowledgeNode> nodes = service.search("退款知识库", version(), "怎么退款", null);
 
@@ -128,7 +137,46 @@ class ManagedKnowledgeSearchServiceTest {
 
         AiKnowledgeDocumentChunk publicChunk = chunk(100L, 10L, "公开说明", "[0.8,0.2]");
         AiKnowledgeDocumentChunk restrictedChunk = chunk(200L, 20L, "用户退款说明", "[1.0,0.0]");
-        when(chunkMapper.selectList(any())).thenReturn(List.of(publicChunk, restrictedChunk));
+        givenChunks(publicChunk, restrictedChunk);
+    }
+
+    /** 按真实查询的语义作答：打分查询按授权修订与游标分页，正文只能按标识回查。 */
+    private void givenChunks(AiKnowledgeDocumentChunk... chunks) {
+        doAnswer(invocation -> {
+            LambdaQueryWrapper<AiKnowledgeDocumentChunk> wrapper = invocation.getArgument(0);
+            wrapper.getSqlSegment();
+            Map<String, Object> bound = wrapper.getParamNameValuePairs();
+            Collection<Object> params = bound.values();
+            scoringColumns.add(wrapper.getSqlSelect());
+            // 游标是最后一个绑定的参数
+            long afterId = (Long) bound.get("MPGENVAL" + bound.size());
+            return Stream.of(chunks).filter(chunk -> params.contains(chunk.getDocumentRevisionId()))
+                .filter(chunk -> chunk.getId() > afterId).limit(500).toList();
+        }).when(chunkMapper).selectList(any());
+        doAnswer(invocation -> {
+            Collection<?> ids = invocation.getArgument(0);
+            return Stream.of(chunks).filter(chunk -> ids.contains(chunk.getId())).toList();
+        }).when(chunkMapper).selectBatchIds(any());
+    }
+
+    /** 大文档集：每批最多 500 条且不带正文，最相近的那条在最后一批也要能找到。 */
+    @Test
+    void largeCorpus_shouldScanInBatchesWithoutLoadingContent() {
+        givenCorpus();
+        AiKnowledgeDocumentChunk[] chunks = new AiKnowledgeDocumentChunk[1_201];
+        for (int i = 0; i < chunks.length; i++) {
+            chunks[i] = chunk(i + 1L, 10L, "正文" + (i + 1), i == chunks.length - 1 ? "[1.0,0.0]" : "[0.5,0.5]");
+        }
+        givenChunks(chunks);
+        AiKnowledgeBaseVersion version = version();
+        version.setTopN(3);
+
+        List<KnowledgeNode> nodes = service.search("退款知识库", version, "怎么退款", null);
+
+        assertEquals(List.of("正文1201", "正文1", "正文2"), nodes.stream().map(KnowledgeNode::content).toList());
+        assertEquals(3, scoringColumns.size());
+        assertTrue(scoringColumns.stream().noneMatch(columns -> columns.contains("content")), scoringColumns.toString());
+        verify(chunkMapper, times(1)).selectBatchIds(any());
     }
 
     private AiKnowledgeBaseVersion version() {

@@ -1,5 +1,5 @@
 # =============================================================================
-# 客服系统告警规则（22 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
+# 客服系统告警规则（23 条）。写规则前逐个核对了埋点源码里的指标类型与 tag，避免猜后缀：
 #
 #   customerwork.agent.requests / .errors / .reasoning        Counter，无 tag
 #     -> customerwork_agent_requests_total / _errors_total / _reasoning_total
@@ -303,3 +303,13 @@ groups:
         annotations:
           summary: "[{{ $labels.job }}] 跨副本消息发布失败"
           description: "近 10 分钟失败 {{ $value }} 次，期间的实时消息会延迟到恢复后补拉。请检查 Redis 可用性。"
+
+      # 23. 知识库检索扫描触顶：该版本超出单次检索上限，靠后的内容检索不到。
+      - alert: CustomerWorkKnowledgeSearchTruncated
+        expr: |
+          sum by (job) (increase(customerwork_knowledge_vector_search_seconds_count{result="truncated"}[30m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.job }}] 知识库内容超出单次检索上限"
+          description: "近 30 分钟有 {{ $value | humanize }} 次检索没有扫完全部分片，客户可能问不到靠后的内容。请拆分知识库或精简文档后重新发布；内容确需保留时，评估更换专用向量库。"

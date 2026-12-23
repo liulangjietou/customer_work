@@ -1,5 +1,7 @@
 package com.richard.fyoung.customerwork.data.knowledge.vector;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import com.richard.fyoung.customerwork.core.constant.MetricTags;
 import com.richard.fyoung.customerwork.data.knowledge.entity.ChunkVectorDO;
 import com.richard.fyoung.customerwork.data.knowledge.mapper.KnowledgeChunkMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -127,6 +129,33 @@ class MybatisVectorStoreTest {
         // 满批后继续取下一批，直到返回不足一批为止
         verify(mapper, org.mockito.Mockito.times(2))
             .selectVectorsByPartitions(anyLong(), any(), anyLong(), anyInt());
+    }
+
+    /** 触顶意味着靠后的分片没参与比较，要能数出来；刚好等于上限的版本已经扫完，不能误报。 */
+    @Test
+    @DisplayName("超过扫描上限才计为触顶")
+    void countsTruncationOnlyWhenChunksAreLeftUnscanned() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        KnowledgeChunkMapper mapper = mock(KnowledgeChunkMapper.class);
+        MybatisVectorStore store = new MybatisVectorStore(mapper, 2, 4, registry);
+        VectorQuery query = new VectorQuery("1", List.of("10"), new float[]{1f, 0f}, 10, -1d);
+        List<ChunkVectorDO> first = List.of(row(1L, 10L, 1f, 0f), row(2L, 10L, 1f, 0f));
+        List<ChunkVectorDO> second = List.of(row(3L, 10L, 1f, 0f), row(4L, 10L, 1f, 0f));
+
+        when(mapper.selectVectorsByPartitions(anyLong(), any(), anyLong(), anyInt()))
+            .thenReturn(first, second, List.of());
+        assertEquals(4, store.search(query).size());
+        assertEquals(0, searches(registry, MybatisVectorStore.RESULT_TRUNCATED));
+
+        when(mapper.selectVectorsByPartitions(anyLong(), any(), anyLong(), anyInt()))
+            .thenReturn(first, second, List.of(row(5L, 10L, 1f, 0f)));
+        assertEquals(4, store.search(query).size());
+        assertEquals(1, searches(registry, MybatisVectorStore.RESULT_TRUNCATED));
+        assertEquals(1, searches(registry, MybatisVectorStore.RESULT_COMPLETE));
+    }
+
+    private static long searches(SimpleMeterRegistry registry, String result) {
+        return registry.get(MybatisVectorStore.METRIC_SEARCH).tag(MetricTags.RESULT, result).timer().count();
     }
 
     @Test

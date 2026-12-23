@@ -6,6 +6,7 @@ import type {
   KnowledgeBaseVersionVO,
   KnowledgeProjectionResult,
   KnowledgeProjectionVO,
+  KnowledgePublishCheckVO,
   KnowledgeVersionDocumentVO,
   KnowledgeDocumentPreviewVO,
   KnowledgeDocumentRevisionVO,
@@ -62,6 +63,14 @@ export function fetchKnowledgeBaseVersions(id: number) {
 export function fetchKnowledgeProjections(id: number) {
   return request<KnowledgeProjectionVO[]>({
     url: `/aiconfig/knowledge-base/${id}/projections`, method: 'get', suppressErrorMessage: true,
+  })
+}
+
+/** 读取失败由发布确认框就地说明，不弹全局错误。 */
+export function checkKnowledgePublish(knowledgeBaseId: number, versionId: number) {
+  return request<KnowledgePublishCheckVO>({
+    url: `/aiconfig/knowledge-base/${knowledgeBaseId}/versions/${versionId}/publish-check`,
+    method: 'get', suppressErrorMessage: true,
   })
 }
 

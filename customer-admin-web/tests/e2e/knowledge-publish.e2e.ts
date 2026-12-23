@@ -66,6 +66,10 @@ async function openVersions(
     data: [version(72, 5), version(71, 4), version(70, 3)],
   }))
   await json('**/api/aiconfig/knowledge-base/7/projections', projections)
+  await json('**/api/aiconfig/knowledge-base/7/versions/*/publish-check', () => ({
+    code: 0,
+    data: { publicChunkCount: 5, scanLimit: 50000, level: 'NORMAL' },
+  }))
   await page.goto('/aiconfig/knowledge-base')
   await page.getByRole('button', { name: '管理知识源' }).click()
   await page.getByRole('tab', { name: '版本记录', exact: true }).click()
@@ -96,6 +100,7 @@ test('发布新版本后，列表改为显示该版本在用', async ({ page }, 
   await row(page, 5).getByRole('button', { name: '发布', exact: true }).click()
   const confirm = page.getByRole('dialog', { name: '发布 v5 到客服端' })
   await expect(confirm).toContainText('其他版本不再参与检索')
+  await expect(confirm).toContainText('客户可检索 5 个分片，单次检索最多扫描 50000 个')
   await confirm.getByRole('button', { name: '取消' }).click()
   expect(published).toBe(0)
 
@@ -127,6 +132,25 @@ test('没有客户可见内容时给出提醒，不当作正常发布', async ({
     .getByRole('button', { name: '发布', exact: true })
     .click()
   await expect(page.getByText(/没有客户可见的内容/)).toBeVisible()
+})
+
+test('发布前提示分片量超限，读取失败时不当作正常', async ({ page }) => {
+  await openVersions(page, () => ({ code: 0, data: [] }))
+  let response: object = {
+    code: 0,
+    data: { publicChunkCount: 50001, scanLimit: 50000, level: 'OVER_LIMIT' },
+  }
+  await page.route('**/api/aiconfig/knowledge-base/7/versions/72/publish-check', (route) =>
+    route.fulfill({ json: response }),
+  )
+  const confirm = page.getByRole('dialog', { name: '发布 v5 到客服端' })
+  await row(page, 5).getByRole('button', { name: '发布', exact: true }).click()
+  await expect(confirm).toContainText('已超出上限，靠后的内容客户检索不到')
+  await confirm.getByRole('button', { name: '取消' }).click()
+
+  response = { code: 50000, message: '读取失败' }
+  await row(page, 5).getByRole('button', { name: '发布', exact: true }).click()
+  await expect(confirm).toContainText('未能读取分片量')
 })
 
 test('发布状态读取失败时说明原因并可重试，不显示成未发布', async ({ page }) => {
