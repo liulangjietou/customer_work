@@ -13,7 +13,7 @@ COPY ${APP}/ ./
 RUN npm run build
 
 # ---- runtime stage（非 root 运行，监听 8080）----
-FROM nginxinc/nginx-unprivileged:1.28-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 ARG APP
 COPY docker/web/${APP}.conf.template /etc/nginx/templates/default.conf.template
 COPY docker/web/proxy.inc docker/web/static.inc /etc/nginx/includes/
