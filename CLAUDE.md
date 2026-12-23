@@ -38,6 +38,24 @@
 
 ## 构建与测试（关键坑，全部实测踩过）
 
+- 2026-12-23 审查 13 项修复（客服端用掉 **V32、V33**、下一版本从 **V34** 核对；Admin 仍从 **V118**）：全模块
+  0 失败 0 错误，starter 2519/2 skip、app-server 328、customer-channel 94、admin 2361/1 skip、gateway 1，**合计 5303**
+  （排除 `RedisSessionPersistenceTest`；admin 与其余模块分两份克隆并行跑）。Nacos 测试容器要和 CI 一样不开鉴权，
+  否则退租演练在发布配置那一步失败。
+  八条约定：
+  ① **`EXISTS` / `IN` 子查询里不要用 `JSON_TABLE(外层列…)`**：MySQL 8.0 会改写成半连接，结果恒为空且不报错，
+  改成 `JOIN JSON_TABLE` 加 `COUNT(DISTINCT id)`；
+  ② **运行时配置的发布与订阅地址必须一致**：租户码、命名空间、回执实例任一处改了都要两边一起改，
+  `RuntimePublishManifestContractTest` 拿 K8s 清单直接比对；
+  ③ **退款申请靠业务请求号去重**，自行实现退款后端的部署要实现 `findRefundSubmission`；付款结果写回售后工单
+  失败时只补写、不重新付款，积压看 `customerwork.approval.writeback.*`；
+  ④ **评测与合成监控走 `chatForEvaluation`**：不读写语义缓存、不计知识盲区、不算线上曝光；
+  ⑤ **改进效果只统计同租户、新版本、窗口内同一问题的真实对话**，`min-exposure-calls` 默认 20 对低频问题偏高；
+  ⑥ **Harness 分层记忆按版本写入**：`HarnessMemoryStore#save` 返回空表示被别的副本抢先，要重新读取后合并；清除只清空
+  不删行，靠更大的版本号挡住旧副本写回，不要改回删除；
+  ⑦ **受管知识库单版本最多扫描 5 万分片**，超出部分检索不到，容量实测与换库依据见功能参考；
+  ⑧ **按时间先后断言的用例要保证时刻确实不同**：跨副本顶号按毫秒比较，两次建连落在同一毫秒时留下哪条是随机的。
+
 - 2026-12-23 退租归档与擦除（Admin 用掉 **V117**、下一版本从 **V118** 核对；客服端仍从 **V32**）：全模块
   0 失败 0 错误，starter 2475/2 skip、app-server 319、customer-channel 94、admin 2348/1 skip、gateway 1，**合计 5237**
   （排除 `RedisSessionPersistenceTest`；admin 与其余模块分两份克隆并行跑）。六条约定：
