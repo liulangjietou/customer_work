@@ -1,5 +1,7 @@
 package com.richard.fyoung.customeradmin.aiconfig.channel.publish.gate;
 
+import java.util.Set;
+import com.richard.fyoung.customeradmin.eval.service.EvalDatasetAdminService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.channel.publish.CustomerWorkConfigPublisher.PreparedRuntimeConfig;
@@ -38,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -50,6 +53,7 @@ class EvalReleaseGateServiceTest {
     private RuntimePublishTaskMapper taskMapper;
     private RuntimePublishTaskService taskService;
     private EvalGatewayProvider gatewayProvider;
+    private EvalDatasetAdminService datasetService;
     private EvalReleaseGateService service;
 
     @BeforeEach
@@ -59,8 +63,9 @@ class EvalReleaseGateServiceTest {
         taskMapper = mock(RuntimePublishTaskMapper.class);
         taskService = mock(RuntimePublishTaskService.class);
         gatewayProvider = mock(EvalGatewayProvider.class);
+        datasetService = mock(EvalDatasetAdminService.class);
         service = new EvalReleaseGateService(policyMapper, overrideMapper, taskMapper,
-            taskService, gatewayProvider, new EvalGateEvaluator());
+            taskService, gatewayProvider, datasetService, new EvalGateEvaluator());
         TenantContext.set("tenant-a");
     }
 
@@ -98,6 +103,33 @@ class EvalReleaseGateServiceTest {
         assertEquals(EvalGateStatus.PASSED, decision.status());
         verify(taskService).recordGateDecision(any(RuntimePublishTask.class), any(),
             eq("[\"run-1\"]"), any(), eq(EvalGateStatus.PASSED), isNull());
+    }
+
+    /** 用例从快照中消失（停用、改名、漏跑）与快照损坏都要阻断，并在任务上留下具体用例 ID。 */
+    @Test
+    void missingCriticalCaseOrBrokenSnapshotShouldBlockWithCaseId() {
+        EvalGatePolicyEntity policy = policy(EvalType.INTENT, 0.90);
+        policy.setCriticalCaseIdsJson("[\"critical-1\",\"critical-2\"]");
+        when(policyMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(policy));
+        EvalRunStore store = mock(EvalRunStore.class);
+        when(gatewayProvider.get()).thenReturn(store);
+        EvalRun current = run("run-1", 0.95);
+        when(store.findRecent(EvalType.INTENT, 100)).thenReturn(List.of(current));
+        when(datasetService.executedCaseIds(current, EvalType.INTENT)).thenReturn(Set.of("critical-1"));
+
+        EvalGateDecision missing = service.evaluateAndRecord(task(), prepared());
+        assertEquals(EvalGateStatus.BLOCKED, missing.status());
+        assertTrue(missing.summary().contains("critical-2"), missing.summary());
+
+        when(datasetService.executedCaseIds(current, EvalType.INTENT))
+            .thenThrow(new BizException(ResultCode.PARAM_INVALID, "评测数据集快照类型或指纹不一致"));
+        EvalGateDecision broken = service.evaluateAndRecord(task(), prepared());
+        assertEquals(EvalGateStatus.BLOCKED, broken.status());
+        assertTrue(broken.summary().contains("指纹不一致"), broken.summary());
+
+        doReturn(Set.of("critical-1", "critical-2")).when(datasetService)
+            .executedCaseIds(current, EvalType.INTENT);
+        assertEquals(EvalGateStatus.PASSED, service.evaluateAndRecord(task(), prepared()).status());
     }
 
     @Test

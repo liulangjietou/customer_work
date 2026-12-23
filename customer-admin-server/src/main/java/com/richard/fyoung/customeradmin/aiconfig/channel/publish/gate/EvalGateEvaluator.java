@@ -19,7 +19,8 @@ public class EvalGateEvaluator {
     public EvalGateCheckResult evaluate(EvalGateRule rule,
                                         EvalRun current,
                                         EvalRun baseline,
-                                        EvalVersionBinding candidate) {
+                                        EvalVersionBinding candidate,
+                                        EvalCaseEvidence evidence) {
         List<String> failures = new ArrayList<>();
         List<String> notices = new ArrayList<>();
         if (current == null) {
@@ -35,6 +36,9 @@ public class EvalGateEvaluator {
             && (binding == null || !binding.matchesCandidate(candidate))) {
             failures.add(rule.evalType() + " 运行版本与待发布候选不一致");
         }
+
+        // 关键用例不受 Judge ERROR 策略豁免：没跑、没通过或 Judge 没给出结论，都不能算已验证。
+        checkCriticalCases(rule, current, evidence, failures);
 
         if (current.evalType() == EvalType.QUALITY
             && current.status() == QualityEvalStatus.ERROR) {
@@ -53,13 +57,25 @@ public class EvalGateEvaluator {
         requireRegression("secondaryMetric", current.secondaryMetric(), baseline,
             rule.maxSecondaryRegression(), false, binding, failures);
 
+        return result(rule.evalType(), current, baseline, failures, notices);
+    }
+
+    /** 失败名单里没有某条用例，可能是通过了，也可能根本没跑；必须先确认它参评过。 */
+    private void checkCriticalCases(EvalGateRule rule, EvalRun current, EvalCaseEvidence evidence,
+                                    List<String> failures) {
+        if (evidence.failure() != null) {
+            failures.add(rule.evalType() + " 无法核实实际参评的用例：" + evidence.failure()
+                + (rule.criticalCaseIds().isEmpty() ? "" : "，涉及关键用例 " + String.join("、", rule.criticalCaseIds())));
+            return;
+        }
         Set<String> failedCases = new HashSet<>(current.failedCaseIds());
         for (String criticalCase : rule.criticalCaseIds()) {
-            if (failedCases.contains(criticalCase)) {
+            if (!evidence.executedCaseIds().contains(criticalCase)) {
+                failures.add("关键用例未参评（可能已停用、改名或不在本次评测集中）：" + criticalCase);
+            } else if (failedCases.contains(criticalCase)) {
                 failures.add("关键用例失败（零容忍）：" + criticalCase);
             }
         }
-        return result(rule.evalType(), current, baseline, failures, notices);
     }
 
     private void requireMinimum(String metric, double actual, Double minimum, List<String> failures) {

@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.infra.config;
 
+import com.richard.fyoung.customerwork.capability.eval.EvalVersionBinding;
 import com.richard.fyoung.customerwork.core.service.CustomerServiceService;
 import com.richard.fyoung.customerwork.core.agent.RuntimeAgentAccessState;
 import com.richard.fyoung.customerwork.core.constant.ModelProviders;
@@ -152,6 +153,8 @@ public class RuntimeConfigApplier {
                 return applyRevocation(dto);
             }
             validate(dto);
+            // 端点规范化会原地改写 DTO；版本必须取自下发原文，才与发布门禁对同一份候选算出的一致
+            EvalVersionBinding publishedVersions = EvalVersionBinding.fromRuntimeConfig(dto);
             validateAndNormalizeModelEndpoints(dto);
             // 先在临时配置上构建新链（可能抛错：厂商不支持 / 密钥缺失等），成功后才提交
             ModelProperties staged = stageModelCfg(dto, primaryApiKey, fallbackApiKey);
@@ -173,6 +176,7 @@ public class RuntimeConfigApplier {
             copyModelCfg(staged, properties.getModel());
             applyMcp(preparedMcp);
             applyAgent(preparedAgent);
+            properties.recordPublishedVersions(publishedVersions);
             nacosPromptService.updatePrompt(dto.getSystemPrompt());
             mutableModel.swap(newChain);
             customerServiceService.flushHotAgents();
@@ -390,7 +394,6 @@ public class RuntimeConfigApplier {
         staged.setMaxTokens(m.getMaxTokens() == null ? baselineModel.getMaxTokens() : m.getMaxTokens());
         staged.setTopP(m.getTopP() == null ? baselineModel.getTopP() : m.getTopP());
         staged.setStream(m.getStream() == null ? baselineModel.isStream() : m.getStream());
-        staged.recordPublishedSampling(new ModelSampling(m.getTemperature(), m.getMaxTokens(), m.getTopP()));
 
         // 兜底模型
         CustomerWorkRuntimeConfig.Fallback fb = dto.getFallback();
@@ -424,7 +427,6 @@ public class RuntimeConfigApplier {
         to.setMaxTokens(from.getMaxTokens());
         to.setStream(from.isStream());
         to.setTopP(from.getTopP());
-        to.recordPublishedSampling(from.publishedSampling());
         to.setReasoningEffort(from.getReasoningEffort());
         to.setEnableSearch(from.getEnableSearch());
         to.setEnableThinking(from.getEnableThinking());

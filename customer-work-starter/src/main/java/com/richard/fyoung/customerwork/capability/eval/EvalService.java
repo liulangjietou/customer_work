@@ -87,9 +87,10 @@ public class EvalService {
     public EvalComparison runIntent(EvalTrigger trigger, String remark) {
         List<EvalCase> cases = intentRunner.loadDataset();
         EvalDatasetSnapshot dataset = datasetSnapshotter.snapshot(EvalType.INTENT, cases);
+        EvalVersionBinding versions = captureVersions(EvalType.INTENT, dataset);
         EvalReport report = intentRunner.run(cases);
-        return persistAndCompare(EvalRun.fromIntent(
-            report, trigger, captureVersions(EvalType.INTENT, dataset), remark));
+        requireSameVersions(versions, captureVersions(EvalType.INTENT, dataset));
+        return persistAndCompare(EvalRun.fromIntent(report, trigger, versions, remark));
     }
 
     /**
@@ -115,9 +116,18 @@ public class EvalService {
         }
         List<QualityEvalCase> cases = runner.loadDataset();
         EvalDatasetSnapshot dataset = datasetSnapshotter.snapshot(EvalType.QUALITY, cases);
+        EvalVersionBinding versions = captureVersions(EvalType.QUALITY, dataset);
         QualityEvalReport report = runner.run(cases, generateReplies(chatService, cases));
-        return persistAndCompare(EvalRun.fromQuality(
-            report, trigger, captureVersions(EvalType.QUALITY, dataset), remark));
+        requireSameVersions(versions, captureVersions(EvalType.QUALITY, dataset));
+        return persistAndCompare(EvalRun.fromQuality(report, trigger, versions, remark));
+    }
+
+    /** 评测途中发布了新配置时，结果混合了两个版本，记到任何一个名下都会误导发布检查。 */
+    private static void requireSameVersions(EvalVersionBinding started, EvalVersionBinding finished) {
+        if (!started.equals(finished)) {
+            throw new IllegalStateException(
+                "runtime configuration changed during evaluation, rerun it against the new version");
+        }
     }
 
     private EvalVersionBinding captureVersions(EvalType type, EvalDatasetSnapshot dataset) {

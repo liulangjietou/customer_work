@@ -32,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** 评测数据集工作区、命名版本、审核和 diff 的唯一后台编排入口。 */
@@ -225,6 +226,17 @@ public class EvalDatasetAdminService {
 
     /** 按运行绑定的不可变快照核验目标实际参评，不使用可能已被编辑或停用的当前工作集。 */
     public void requireExecutedCase(EvalRun run, EvalType expectedType, String caseId) {
+        if (!executedCaseIds(run, expectedType).contains(caseId)) {
+            throw new BizException(ResultCode.PARAM_INVALID, "目标回归用例未进入本次评测：" + caseId);
+        }
+    }
+
+    /**
+     * 本次运行实际参评的全部用例 ID：核对快照的类型、指纹、数量与运行结果后，从快照中取出。
+     *
+     * @throws BizException 快照缺失、被改动，或与运行记录对不上，此时无法证明哪些用例参评过
+     */
+    public Set<String> executedCaseIds(EvalRun run, EvalType expectedType) {
         if (run.evalType() != expectedType || !StringUtils.hasText(run.versionBinding().datasetVersion())) {
             throw new BizException(ResultCode.PARAM_INVALID, "评测类型不一致或缺少实际数据集版本");
         }
@@ -241,9 +253,7 @@ public class EvalDatasetAdminService {
             || !cases.keySet().containsAll(run.failedCaseIds())) {
             throw new BizException(ResultCode.PARAM_INVALID, "评测运行数量或结果与实际数据集不一致");
         }
-        if (!cases.containsKey(caseId)) {
-            throw new BizException(ResultCode.PARAM_INVALID, "目标回归用例未进入本次评测：" + caseId);
-        }
+        return Set.copyOf(cases.keySet());
     }
 
     private PersistedEvalCase toCase(EvalType type, String caseId, EvalCaseSaveRequest request,
