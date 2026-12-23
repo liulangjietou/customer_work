@@ -15,7 +15,7 @@ const archived = {
   downloadCount: 0, lastDownloadedAtMs: null, deliveredAtMs: null as number | null, deliveredByName: null as string | null,
   governedRequestId: null, eraseStartedAtMs: null, erasedAtMs: null as number | null, receiptJson: null as string | null,
   receiptSha256: null as string | null, attempts: 0, lastError: null as string | null, eraseBlockers: ['尚未确认客户完整收到归档包'],
-  items: [{ storeName: 'admin', itemName: 'ai_agent', disposition: 'ERASE', archivedCount: 3, archivedBytes: 900, archivedSha256: sha256, residualCount: null as number | null, note: null }],
+  items: [{ storeName: 'admin-db', itemName: 'ai_agent', disposition: 'ERASE', archivedCount: 3, archivedBytes: 900, archivedSha256: sha256, residualCount: null as number | null, note: null }],
 }
 
 async function openOffboarding(page: Page, state: () => unknown, granted = permissions) {

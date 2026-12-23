@@ -33,8 +33,8 @@ import java.util.List;
 @Component
 public class TenantDataStores implements DisposableBean {
 
-    public static final String ADMIN_STORE = "admin";
-    public static final String CUSTOMER_WORK_STORE = "customer-work";
+    public static final String ADMIN_STORE = "admin-db";
+    public static final String CUSTOMER_WORK_STORE = "customer-work-db";
 
     /** 平台无法替客户确认的范围，写进清单与回执，避免回执被理解成「所有副本都已删除」。 */
     private static final List<String> OUT_OF_SCOPE = List.of(

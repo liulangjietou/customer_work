@@ -1,5 +1,7 @@
 package com.richard.fyoung.customeradmin.tenant.offboarding.service;
 
+import cn.dev33.satoken.SaManager;
+import cn.dev33.satoken.dao.SaTokenDao;
 import com.alibaba.nacos.api.NacosFactory;
 import com.alibaba.nacos.api.config.ConfigService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -68,7 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * 单租户退租演练：完整后台应用上下文 + 真实 MySQL 两库、MinIO、Redis，Nacos 可达时一并覆盖。
+ * 单租户退租演练：完整后台应用上下文 + 真实 MySQL 两库、MinIO、Redis、Nacos，任一不可达则跳过。
  *
  * <p>每张带租户归属的表都造数，并放入三个容易误伤的相邻租户：仅大小写不同、编码是目标的延长、
  * 把下划线当通配符时会命中。全部资源使用随机名称，结束后清理。</p>
@@ -110,7 +112,7 @@ class TenantOffboardingDrillTest {
     private static final List<String> OBJECT_NEIGHBOURS = List.of(TENANT + "2", "acmex" + RUN);
 
     private static boolean prepared;
-    private static boolean nacosAvailable;
+    private static SaTokenDao previousSaTokenDao;
     private static MinioClient minio;
     private static ConfigService nacos;
 
@@ -159,7 +161,7 @@ class TenantOffboardingDrillTest {
         registry.add("admin.tenant-offboarding.customer-redis.counter-key-prefix", () -> COUNTER_PREFIX);
         registry.add("admin.tenant-offboarding.erase-quiet-period-minutes", () -> 0);
         registry.add("admin.tenant-offboarding.max-attempts", () -> 1);
-        registry.add("admin.runtime-publish.nacos.enabled", () -> nacosAvailable);
+        registry.add("admin.runtime-publish.nacos.enabled", () -> true);
         registry.add("admin.runtime-publish.nacos.server-addr", () -> HOST + ":8848");
         registry.add("admin.runtime-publish.nacos.namespace", () -> "");
         registry.add("admin.runtime-publish.nacos.data-id", () -> RUNTIME_DATA_ID);
@@ -174,6 +176,7 @@ class TenantOffboardingDrillTest {
         assumeTrue(reachable(9000), "MinIO 不可达，跳过退租演练");
         assumeTrue(reachable(8848), "Nacos 不可达，跳过退租演练");
         prepared = true;
+        previousSaTokenDao = SaManager.getSaTokenDao();
         JdbcTemplate root = jdbc("");
         root.execute("CREATE DATABASE " + ADMIN_DB + " DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci");
         root.execute("CREATE DATABASE " + CUSTOMER_DB + " DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -187,10 +190,7 @@ class TenantOffboardingDrillTest {
         for (String bucket : List.of(ADMIN_BUCKET, CUSTOMER_BUCKET, WORKSPACE_BUCKET)) {
             minio.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
         }
-        nacosAvailable = reachable(8848);
-        if (nacosAvailable) {
-            nacos = NacosFactory.createConfigService(HOST + ":8848");
-        }
+        nacos = NacosFactory.createConfigService(HOST + ":8848");
     }
 
     @AfterAll
@@ -198,6 +198,8 @@ class TenantOffboardingDrillTest {
         if (!prepared) {
             return;
         }
+        // Sa-Token 的 DAO 是全局静态的，本类上下文关闭后它仍指向已销毁的连接，会连累后面的测试类
+        SaManager.setSaTokenDao(previousSaTokenDao);
         JdbcTemplate root = jdbc("");
         root.execute("DROP DATABASE IF EXISTS " + ADMIN_DB);
         root.execute("DROP DATABASE IF EXISTS " + CUSTOMER_DB);
@@ -279,7 +281,7 @@ class TenantOffboardingDrillTest {
         worker.dispatchSafely();
         TenantOffboardingVO stale = offboardingService.view(id);
         assertEquals("ARCHIVE_STALE", stale.getStatus());
-        assertTrue(stale.getLastError().contains("customer-work/cw_chat_message"), stale.getLastError());
+        assertTrue(stale.getLastError().contains("customer-work-db/cw_chat_message"), stale.getLastError());
         Map<String, List<String>> tenantAfterStale = tenantRows(TENANT);
         tenantBefore.forEach((table, rows) -> assertTrue(tenantAfterStale.get(table).containsAll(rows), table));
         assertEquals(6, redisKeyCount(TENANT));
@@ -354,9 +356,7 @@ class TenantOffboardingDrillTest {
                 jedis.set(COUNTER_PREFIX + "quota:" + tenant + ":day:1", "9");
                 jedis.setex("admin:chat:messages:" + tenant + "::s1", 600, "[]");
             }
-            if (nacosAvailable) {
-                assertTrue(nacos.publishConfig(runtimeDataId(tenant), GROUP, "{\"tenant\":\"" + tenant + "\"}"));
-            }
+            assertTrue(nacos.publishConfig(runtimeDataId(tenant), GROUP, "{\"tenant\":\"" + tenant + "\"}"));
         }
     }
 
@@ -415,7 +415,7 @@ class TenantOffboardingDrillTest {
 
     private void assertArchiveComplete(Map<String, byte[]> entries) throws Exception {
         for (SyntheticTenantRows rows : List.of(adminRows, customerRows)) {
-            String store = rows == adminRows ? "admin" : "customer-work";
+            String store = rows == adminRows ? "admin-db" : "customer-work-db";
             for (String table : rows.tables()) {
                 byte[] content = entries.get(store + "/" + table + ".jsonl");
                 assertNotNull(content, "归档缺少 " + store + "." + table);
@@ -423,7 +423,7 @@ class TenantOffboardingDrillTest {
                     () -> store + "." + table + ": " + new String(content, StandardCharsets.UTF_8));
             }
         }
-        JsonNode message = json.readTree(lines(entries.get("customer-work/cw_chat_message.jsonl")).get(0));
+        JsonNode message = json.readTree(lines(entries.get("customer-work-db/cw_chat_message.jsonl")).get(0));
         Map<String, Object> source = customerJdbc.queryForMap(
             "SELECT id, content FROM cw_chat_message WHERE BINARY tenant_id = ?", TENANT);
         assertEquals(source.get("content"), message.path("content").asText());
@@ -446,7 +446,7 @@ class TenantOffboardingDrillTest {
             assertEquals(expected[1], new String(file, StandardCharsets.UTF_8));
             assertEquals(sha256(file), index.path("sha256").asText());
         }
-        assertEquals(4, lines(entries.get("redis/session-state.jsonl")).size());
+        assertEquals(4, lines(entries.get("runtime-state/session-state.jsonl")).size());
 
         JsonNode manifest = json.readTree(entries.get("manifest.json"));
         assertEquals(TENANT, manifest.path("tenantId").asText());
@@ -484,11 +484,9 @@ class TenantOffboardingDrillTest {
         assertEquals("TERMINATED", tenant.get("status"));
         assertNull(tenant.get("contact_name"));
         assertNull(tenant.get("contact_phone"));
-        if (nacosAvailable) {
-            assertNull(nacos.getConfig(runtimeDataId(TENANT), GROUP, 3000));
-            assertTrue(nacos.getConfig(ACCESS_DATA_ID + "-tenant-" + TENANT, GROUP, 3000).contains("TERMINATED"),
-                "撤权快照必须保留，客服端据此继续拒绝访问");
-        }
+        assertNull(nacos.getConfig(runtimeDataId(TENANT), GROUP, 3000));
+        assertTrue(nacos.getConfig(ACCESS_DATA_ID + "-tenant-" + TENANT, GROUP, 3000).contains("TERMINATED"),
+            "撤权快照必须保留，客服端据此继续拒绝访问");
     }
 
     private void assertNeighbourObjectsKept() throws Exception {
@@ -499,9 +497,7 @@ class TenantOffboardingDrillTest {
                 assertTrue(objects(WORKSPACE_BUCKET).contains(workspaceKey(tenant)), tenant);
             }
             assertEquals(6, redisKeyCount(tenant), tenant);
-            if (nacosAvailable) {
-                assertNotNull(nacos.getConfig(runtimeDataId(tenant), GROUP, 3000), tenant);
-            }
+            assertNotNull(nacos.getConfig(runtimeDataId(tenant), GROUP, 3000), tenant);
         }
     }
 
@@ -524,9 +520,6 @@ class TenantOffboardingDrillTest {
     }
 
     private void awaitAccessRevocation(Long id) throws Exception {
-        if (!nacosAvailable) {
-            return;
-        }
         for (int i = 0; i < 60; i++) {
             if ("PUBLISHED".equals(tenantService.latestAccessDelivery(id).getStatus())) {
                 return;

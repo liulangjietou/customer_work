@@ -50,7 +50,7 @@ public class PublishedConfigTenantDataStore implements TenantDataStore {
         if (runtimeConfigRemover != null) {
             checkpoint.run();
             residuals.add(new TenantDataResidual(NAME, "nacos-runtime-config", TenantDataDisposition.ERASE_ONLY,
-                runtimeConfigRemover.remove(tenantId), "正文见 admin/ai_config_version.jsonl"));
+                runtimeConfigRemover.remove(tenantId), "正文见 admin-db/ai_config_version.jsonl"));
         }
         List<String> codes = skillCodes.apply(tenantId);
         if (codes.isEmpty()) {
@@ -63,7 +63,7 @@ public class PublishedConfigTenantDataStore implements TenantDataStore {
             }
             residuals.add(new TenantDataResidual(NAME, "skill-" + publisher.target().name().toLowerCase(),
                 TenantDataDisposition.ERASE_ONLY, null,
-                "发布目标已返回删除成功，未逐个读回；正文见 admin/ai_skill_version_file.jsonl"));
+                "发布目标已返回删除成功，未逐个读回；正文见 admin-db/ai_skill_version_file.jsonl"));
         }
         return residuals;
     }

@@ -31,10 +31,10 @@ const DISPOSITION_LABELS: Record<string, string> = {
   ERASE_ONLY: '只擦除',
 }
 const STORE_LABELS: Record<string, string> = {
-  admin: '后台库',
-  'customer-work': '客服端库',
+  'admin-db': '后台库',
+  'customer-work-db': '客服端库',
   objects: '文件',
-  redis: 'Redis',
+  'runtime-state': '会话与缓存',
   published: '已发布配置',
 }
 const REARCHIVABLE = ['ARCHIVE_FAILED', 'ARCHIVED', 'ARCHIVE_STALE', 'ARCHIVE_EXPIRED']

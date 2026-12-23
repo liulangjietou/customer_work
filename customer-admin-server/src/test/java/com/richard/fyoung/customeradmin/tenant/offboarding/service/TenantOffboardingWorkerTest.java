@@ -62,7 +62,7 @@ class TenantOffboardingWorkerTest {
     @Test
     void erase_shouldMarkStaleWithoutRetryWhenArchiveNoLongerMatches() throws Exception {
         TenantOffboardingTask task = task(TenantOffboardingStatus.ERASING);
-        ArchiveStaleException stale = new ArchiveStaleException(List.of("admin/ai_agent.jsonl"));
+        ArchiveStaleException stale = new ArchiveStaleException(List.of("admin-db/ai_agent.jsonl"));
         when(taskService.claimDue()).thenReturn(List.of(task));
         doThrow(stale).when(processor).erase(eq(task), any());
 

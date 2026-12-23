@@ -17,7 +17,7 @@ import java.util.TreeSet;
 /** Redis 的归档与擦除：会话状态是业务数据要归档，计数与缓存只擦除。 */
 public class RedisTenantDataStore implements TenantDataStore {
 
-    public static final String NAME = "redis";
+    public static final String NAME = "runtime-state";
 
     private static final int SCAN_COUNT = 1000;
     private static final int DELETE_BATCH = 500;
