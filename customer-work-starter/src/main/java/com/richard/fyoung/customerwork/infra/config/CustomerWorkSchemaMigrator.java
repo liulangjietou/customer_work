@@ -54,6 +54,7 @@ public class CustomerWorkSchemaMigrator implements InitializingBean {
     private static final String SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION = "30";
     private static final String AFTER_SALES_DESK_MIRROR_VERSION = "31";
     private static final String REFUND_CONSISTENCY_MIRROR_VERSION = "32";
+    private static final String HARNESS_MEMORY_VERSION_MIRROR_VERSION = "33";
 
     /** 两库 CREATE DATABASE 声明的排序规则，V22 起全部 cw_* 表对齐于此。 */
     private static final String TARGET_COLLATION = "utf8mb4_unicode_ci";
@@ -290,7 +291,10 @@ public class CustomerWorkSchemaMigrator implements InitializingBean {
             // V32 两张表各由一条 ALTER 完成，同 V31 的判断方式。
             boolean refundConsistencyMirror = columnExists(connection, "cw_refund", "request_no")
                 && columnExists(connection, "cw_approval", "write_back_status");
-            return refundConsistencyMirror ? REFUND_CONSISTENCY_MIRROR_VERSION : AFTER_SALES_DESK_MIRROR_VERSION;
+            if (!refundConsistencyMirror) return AFTER_SALES_DESK_MIRROR_VERSION;
+            // V33 只有一条 ALTER，任一新列存在即已完成。
+            return columnExists(connection, "cw_harness_memory", "erased_version")
+                ? HARNESS_MEMORY_VERSION_MIRROR_VERSION : REFUND_CONSISTENCY_MIRROR_VERSION;
         }
     }
 

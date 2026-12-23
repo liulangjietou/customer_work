@@ -22,5 +22,8 @@ public class HarnessMemoryDO {
     private String scopeId;
     private String scopeHash;
     private String content;
+    private Long version;
+    private Long erasedVersion;
+    private String conflictsJson;
     private Long updatedAtMs;
 }

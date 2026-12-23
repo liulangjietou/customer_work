@@ -1,7 +1,7 @@
 package com.richard.fyoung.customerwork.core.memory;
 
 import java.util.Map;
-import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -13,24 +13,27 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class InMemoryHarnessMemoryStore implements HarnessMemoryStore {
 
-    private final Map<String, String> memories = new ConcurrentHashMap<>();
+    private final Map<String, HarnessMemorySnapshot> memories = new ConcurrentHashMap<>();
 
     @Override
-    public Optional<String> load(String scopeId) {
-        return Optional.ofNullable(memories.get(scopeId));
+    public HarnessMemorySnapshot load(String scopeId) {
+        return memories.getOrDefault(scopeId, HarnessMemorySnapshot.NONE);
     }
 
     @Override
-    public void save(String scopeId, String content) {
-        if (content == null) {
-            memories.remove(scopeId);
-            return;
+    public synchronized OptionalLong save(String scopeId, long expectedVersion, String content, String conflicts) {
+        HarnessMemorySnapshot current = load(scopeId);
+        if (current.version() != expectedVersion) {
+            return OptionalLong.empty();
         }
-        memories.put(scopeId, content);
+        long version = expectedVersion + 1;
+        memories.put(scopeId, new HarnessMemorySnapshot(version, current.erasedVersion(), content, conflicts));
+        return OptionalLong.of(version);
     }
 
     @Override
-    public void delete(String scopeId) {
-        memories.remove(scopeId);
+    public synchronized void erase(String scopeId) {
+        long version = load(scopeId).version() + 1;
+        memories.put(scopeId, new HarnessMemorySnapshot(version, version, HarnessMemorySnapshot.EMPTY_CONTENT, null));
     }
 }

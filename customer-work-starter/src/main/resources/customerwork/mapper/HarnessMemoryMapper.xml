@@ -3,12 +3,23 @@
     "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.richard.fyoung.customerwork.core.memory.mapper.HarnessMemoryMapper">
 
-    <!-- 按 uk_harness_memory_scope (tenant_id, scope_hash) upsert：同一记忆主体恒定一行。
+    <!-- 版本条件与更新在同一条 SQL 里：版本已变说明其它副本写过，由调用方重新读取后合并。 -->
+    <update id="updateIfVersion">
+        UPDATE cw_harness_memory
+        SET content = #{record.content}, conflicts_json = #{record.conflictsJson},
+            version = #{record.version}, updated_at_ms = #{record.updatedAtMs}
+        WHERE scope_hash = #{record.scopeHash} AND version = #{expectedVersion}
+    </update>
+
+    <!-- 清除不删行：留下更大的版本号，其它副本才能识别自己手里的内容已经作废。
+         先给 version 赋值，后面的 erased_version 取到的就是新值（MySQL 按书写顺序求值）。
          tenant_id 由 TenantLineInnerInterceptor 自动补齐，此处不列。 -->
-    <insert id="upsert" parameterType="com.richard.fyoung.customerwork.core.memory.entity.HarnessMemoryDO">
-        INSERT INTO cw_harness_memory (scope_id, scope_hash, content, updated_at_ms)
-        VALUES (#{scopeId}, #{scopeHash}, #{content}, #{updatedAtMs})
-        ON DUPLICATE KEY UPDATE content = VALUES(content), updated_at_ms = VALUES(updated_at_ms)
+    <insert id="erase" parameterType="com.richard.fyoung.customerwork.core.memory.entity.HarnessMemoryDO">
+        INSERT INTO cw_harness_memory (scope_id, scope_hash, content, version, erased_version, updated_at_ms)
+        VALUES (#{scopeId}, #{scopeHash}, #{content}, #{version}, #{erasedVersion}, #{updatedAtMs})
+        ON DUPLICATE KEY UPDATE content = VALUES(content), conflicts_json = NULL,
+            version = GREATEST(version + 1, VALUES(version)), erased_version = version,
+            updated_at_ms = VALUES(updated_at_ms)
     </insert>
 
     <!-- 跨租户治理任务调用；按最近更新时间判断，仍在使用的记忆每次同步都会刷新它。 -->

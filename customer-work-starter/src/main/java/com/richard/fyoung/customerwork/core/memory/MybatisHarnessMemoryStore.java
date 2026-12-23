@@ -1,5 +1,6 @@
 package com.richard.fyoung.customerwork.core.memory;
 
+import org.springframework.dao.DuplicateKeyException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.richard.fyoung.customerwork.core.memory.entity.HarnessMemoryDO;
 import com.richard.fyoung.customerwork.core.memory.mapper.HarnessMemoryMapper;
@@ -10,12 +11,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * MyBatis-Plus Harness 分层记忆存储（默认实现：{@code customer-work.harness.memory-store-mode=jdbc} 时装配）。
  *
- * <p>把整组记忆文件（相对路径 → 内容的 JSON）写入 {@code cw_harness_memory} 表，一个记忆主体恒定一行（upsert 覆盖）。
+ * <p>把整组记忆文件（相对路径 → 内容的 JSON）写入 {@code cw_harness_memory} 表，一个记忆主体恒定一行，
+ * 按版本条件更新。
  * 换机 / 重启 / 清理 workspace 后仍能由 {@link HarnessMemorySyncService} 水合回来。</p>
  *
  * <p>本类<b>不做异常兜底</b>：同步链路的唯一兜底点在 {@link HarnessMemorySyncService}，
@@ -33,25 +35,51 @@ public class MybatisHarnessMemoryStore implements HarnessMemoryStore {
     }
 
     @Override
-    public Optional<String> load(String scopeId) {
+    public HarnessMemorySnapshot load(String scopeId) {
         HarnessMemoryDO row = mapper.selectOne(byScope(scopeId));
-        return row == null ? Optional.empty() : Optional.ofNullable(row.getContent());
+        return row == null ? HarnessMemorySnapshot.NONE : new HarnessMemorySnapshot(row.getVersion(),
+            row.getErasedVersion(), row.getContent(), row.getConflictsJson());
     }
 
     @Override
-    public void save(String scopeId, String content) {
+    public OptionalLong save(String scopeId, long expectedVersion, String content, String conflicts) {
+        HarnessMemoryDO record = record(scopeId, content);
+        record.setConflictsJson(conflicts);
+        if (expectedVersion == 0) {
+            // 首版取当前毫秒：记录被保留策略删除后重建，也不会与旧副本手里的版本重号。
+            record.setVersion(record.getUpdatedAtMs());
+            try {
+                mapper.insert(record);
+            } catch (DuplicateKeyException e) {
+                return OptionalLong.empty();
+            }
+        } else {
+            record.setVersion(expectedVersion + 1);
+            if (mapper.updateIfVersion(record, expectedVersion) != 1) {
+                return OptionalLong.empty();
+            }
+        }
+        log.info("harness memory saved: scopeId={} version={} bytes={}", scopeId, record.getVersion(),
+            content.length());
+        return OptionalLong.of(record.getVersion());
+    }
+
+    @Override
+    public void erase(String scopeId) {
+        HarnessMemoryDO record = record(scopeId, HarnessMemorySnapshot.EMPTY_CONTENT);
+        record.setVersion(record.getUpdatedAtMs());
+        record.setErasedVersion(record.getVersion());
+        mapper.erase(record);
+    }
+
+    private static HarnessMemoryDO record(String scopeId, String content) {
         HarnessMemoryDO record = new HarnessMemoryDO();
         record.setScopeId(scopeId);
         record.setScopeHash(hash(scopeId));
-        record.setContent(content == null ? "" : content);
+        record.setContent(content);
+        record.setErasedVersion(0L);
         record.setUpdatedAtMs(System.currentTimeMillis());
-        mapper.upsert(record);
-        log.info("harness memory saved: scopeId={} bytes={}", scopeId, record.getContent().length());
-    }
-
-    @Override
-    public void delete(String scopeId) {
-        mapper.delete(byScope(scopeId));
+        return record;
     }
 
     /** 按 scope_hash 定位（而非 scope_id）：与唯一索引一致，长标识也走得到索引。 */

@@ -1,6 +1,6 @@
 package com.richard.fyoung.customerwork.core.memory;
 
-import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * Harness 分层记忆的权威存储 SPI（{@code HarnessAgent} 的 {@code MEMORY.md} 与按日要点）。
@@ -17,12 +17,17 @@ import java.util.Optional;
  */
 public interface HarnessMemoryStore {
 
-    /** 读取某主体的整组记忆；从未保存过返回 {@link Optional#empty()}。 */
-    Optional<String> load(String scopeId);
+    /** 读取某主体的当前状态；从未保存过返回 {@link HarnessMemorySnapshot#NONE}。 */
+    HarnessMemorySnapshot load(String scopeId);
 
-    /** 覆盖保存某主体的整组记忆。 */
-    void save(String scopeId, String content);
+    /**
+     * 仅当存储仍是调用方读到的版本时才写入，避免覆盖其它副本刚写的内容。
+     *
+     * @param expectedVersion 调用方读到的版本；0 表示当时没有记录
+     * @return 写入后的版本；版本已变化时返回空，调用方应重新读取后合并
+     */
+    OptionalLong save(String scopeId, long expectedVersion, String content, String conflicts);
 
-    /** 删除某主体的记忆。 */
-    void delete(String scopeId);
+    /** 清除某主体的记忆与冲突记录，并提升版本，使其它副本基于旧版本的写入全部失效。 */
+    void erase(String scopeId);
 }

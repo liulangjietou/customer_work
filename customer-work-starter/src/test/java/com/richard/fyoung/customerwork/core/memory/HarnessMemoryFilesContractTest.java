@@ -114,7 +114,7 @@ class HarnessMemoryFilesContractTest {
             factory.syncMemory(user("1002"));
 
             assertEquals("", second.getWorkspaceManager().readMemoryMd(callerContext()));
-            assertTrue(store.load(user("1002").scopeId()).isEmpty());
+            assertFalse(store.load(user("1002").scopeId()).exists());
         } finally {
             first.close();
             second.close();

@@ -1,5 +1,8 @@
 package com.richard.fyoung.customerwork.core.memory;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+import com.richard.fyoung.customerwork.core.memory.entity.HarnessMemoryDO;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.richard.fyoung.customerwork.core.memory.mapper.HarnessMemoryMapper;
 import com.richard.fyoung.customerwork.core.support.MybatisTestSupport;
 import com.zaxxer.hikari.HikariDataSource;
@@ -30,6 +33,7 @@ class MybatisHarnessMemoryStoreTest {
 
     private HikariDataSource dataSource;
     private MybatisHarnessMemoryStore store;
+    private HarnessMemoryMapper mapper;
     private String scopeId;
 
     @BeforeEach
@@ -38,7 +42,7 @@ class MybatisHarnessMemoryStoreTest {
 
         dataSource = MybatisTestSupport.mysqlDataSource("test-harness-memory-pool");
         MybatisTestSupport.ensureSchema(dataSource);
-        HarnessMemoryMapper mapper = MybatisTestSupport.mapper(dataSource, HarnessMemoryMapper.class);
+        mapper = MybatisTestSupport.mapper(dataSource, HarnessMemoryMapper.class);
         store = new MybatisHarnessMemoryStore(mapper);
         scopeId = "/tmp/workspace-" + UUID.randomUUID();
     }
@@ -46,7 +50,7 @@ class MybatisHarnessMemoryStoreTest {
     @AfterEach
     void tearDown() {
         if (store != null && scopeId != null) {
-            store.delete(scopeId);
+            mapper.delete(new QueryWrapper<HarnessMemoryDO>().eq("scope_id", scopeId));
         }
         if (dataSource != null) {
             dataSource.close();
@@ -54,44 +58,58 @@ class MybatisHarnessMemoryStoreTest {
     }
 
     @Test
-    void load_shouldReturnEmpty_whenNeverSaved() {
-        assertTrue(store.load(scopeId).isEmpty());
+    void load_shouldReturnNone_whenNeverSaved() {
+        assertEquals(HarnessMemorySnapshot.NONE, store.load(scopeId));
     }
 
     @Test
-    void saveThenLoad_shouldRoundTrip() {
-        store.save(scopeId, "# MEMORY\n- 用户偏好顺丰快递\n");
+    void save_shouldOnlySucceedOnTheVersionThatWasRead() {
+        long first = store.save(scopeId, 0, "{\"MEMORY.md\":\"偏好顺丰\"}", null).orElseThrow();
+        assertTrue(store.save(scopeId, 0, "{}", null).isEmpty(), "另一个副本同时首次写入，不能覆盖");
 
-        assertEquals("# MEMORY\n- 用户偏好顺丰快递\n", store.load(scopeId).orElse(null));
+        long second = store.save(scopeId, first, "{\"a\":\"第二版\"}", "[]").orElseThrow();
+        assertTrue(store.save(scopeId, first, "{\"a\":\"基于旧版\"}", null).isEmpty());
+
+        assertTrue(second > first);
+        assertEquals(new HarnessMemorySnapshot(second, 0, "{\"a\":\"第二版\"}", "[]"), store.load(scopeId));
     }
 
     @Test
-    void save_shouldOverwrite_keepingSingleRow() {
-        store.save(scopeId, "第一版");
-        store.save(scopeId, "第二版");
+    void erase_shouldLeaveEmptyRecordThatRejectsOlderWriters() {
+        long before = store.save(scopeId, 0, "{\"a\":\"住址\"}", "[]").orElseThrow();
 
-        assertEquals("第二版", store.load(scopeId).orElse(null), "同一 workspace 应 upsert 覆盖而非追加");
+        store.erase(scopeId);
+
+        HarnessMemorySnapshot erased = store.load(scopeId);
+        assertTrue(erased.version() > before);
+        assertEquals(erased.version(), erased.erasedVersion());
+        assertEquals("{}", erased.content());
+        assertNull(erased.conflicts());
+        assertTrue(store.save(scopeId, before, "{\"a\":\"住址\"}", null).isEmpty(), "旧副本不能把已清除的内容写回");
+
+        long after = store.save(scopeId, erased.version(), "{\"a\":\"新记忆\"}", null).orElseThrow();
+        assertEquals(erased.version(), store.load(scopeId).erasedVersion(), "清除点要保留，继续拦住更早的副本");
+        store.erase(scopeId);
+        assertTrue(store.load(scopeId).erasedVersion() > after);
     }
 
     @Test
-    void saveThenLoad_shouldWorkWithLongScopePath() {
-        // 长路径是 scope_hash 存在的理由：直接给 512 字节的 VARCHAR 建唯一索引会撞 InnoDB 索引长度上限
-        String longScope = "/very/deep/nested/path/" + "segment/".repeat(50) + UUID.randomUUID();
-        try {
-            store.save(longScope, "长路径记忆");
-            assertEquals("长路径记忆", store.load(longScope).orElse(null));
-        } finally {
-            store.delete(longScope);
-        }
+    void erase_shouldCreateRecord_whenNeverSaved() {
+        store.erase(scopeId);
+
+        HarnessMemorySnapshot erased = store.load(scopeId);
+        assertTrue(erased.exists());
+        assertEquals(erased.version(), erased.erasedVersion());
     }
 
     @Test
-    void delete_shouldRemoveMemory() {
-        store.save(scopeId, "待删除");
+    void saveThenLoad_shouldWorkWithLongScope() {
+        // 长标识是 scope_hash 存在的理由：直接给 512 字节的 VARCHAR 建唯一索引会撞 InnoDB 索引长度上限
+        scopeId = "/very/deep/nested/path/" + "segment/".repeat(50) + UUID.randomUUID();
 
-        store.delete(scopeId);
+        store.save(scopeId, 0, "{}", null);
 
-        assertTrue(store.load(scopeId).isEmpty());
+        assertEquals("{}", store.load(scopeId).content());
     }
 
     private static boolean reachable(String host, int port) {

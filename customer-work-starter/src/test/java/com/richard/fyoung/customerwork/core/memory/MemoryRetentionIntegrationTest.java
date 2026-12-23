@@ -124,7 +124,9 @@ class MemoryRetentionIntegrationTest {
             layered.setScopeHash(memory.getScopeHash());
             layered.setContent("{}");
             layered.setUpdatedAtMs(timestamp);
-            harnessMapper.upsert(layered);
+            layered.setVersion(1L);
+            layered.setErasedVersion(0L);
+            harnessMapper.insert(layered);
 
             MemoryConsentDO consent = new MemoryConsentDO();
             consent.setSubjectType(MemorySubjectType.USER.name());

@@ -744,15 +744,17 @@ CREATE TABLE IF NOT EXISTS `cw_memory_consent` (
 -- Harness 分层记忆表（cw_harness_memory）：HarnessAgent 的 MEMORY.md 权威副本（MybatisHarnessMemoryStore）。
 -- 框架只认 {workspace}/MEMORY.md 这个文件，故落盘不可避免；本表让"权威副本"落在 MySQL，
 -- workspace 里的那份退化为构建实例时水合出来、可随时重建的工作副本（同 admin 侧 ai_agent_memory 的手法）。
--- scope_id 取 workspace 目录路径：starter 的 HarnessAgent 共用一个 workspace，记忆因而是 workspace 级；
--- 配成按租户分目录时同一套代码自然按租户分行，无需改动。
+-- scope_id 取记忆主体标识，一个主体一行；多副本按 version 条件写入，清除时留下空记录并提升版本。
 CREATE TABLE IF NOT EXISTS `cw_harness_memory` (
     `tenant_id`      VARCHAR(64) NOT NULL DEFAULT 'default' COMMENT '租户ID（多租户行级隔离）',
     `id`             BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '自增主键',
-    `scope_id`       VARCHAR(512) NOT NULL COMMENT '记忆归属（workspace 目录路径）',
+    `scope_id`       VARCHAR(512) NOT NULL COMMENT '记忆主体标识',
     `scope_hash`     VARCHAR(64) NOT NULL COMMENT 'scope_id 的 SHA-256（唯一键用，规避 512 字节索引长度限制）',
-    `content`        MEDIUMTEXT NOT NULL COMMENT 'MEMORY.md 全文',
+    `content`        MEDIUMTEXT NOT NULL COMMENT '整组记忆文件（相对路径到内容的 JSON）',
     `updated_at_ms`  BIGINT NOT NULL COMMENT '更新时间戳（毫秒）',
+    `version`        BIGINT NOT NULL DEFAULT 1 COMMENT '存储版本，每次写入或清除都变大',
+    `erased_version` BIGINT NOT NULL DEFAULT 0 COMMENT '最近一次清除时的版本（0=从未清除）',
+    `conflicts_json` MEDIUMTEXT NULL COMMENT '同文件冲突中未采用的内容，供人工恢复',
     UNIQUE KEY `uk_harness_memory_scope` (`tenant_id`, `scope_hash`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT='Harness 分层记忆（MEMORY.md 权威副本）';
 
