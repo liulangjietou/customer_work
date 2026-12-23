@@ -48,6 +48,8 @@
 #     -> customerwork_quota_degrade_total                           （CustomerServiceService）
 #   customerwork.mas.expert                                          Timer，tag=expert,outcome
 #     -> customerwork_mas_expert_seconds_count{outcome="..."}       （MultiAgentOrchestrator）
+#   customerwork.knowledge.vector.search                             Timer，tag=result(complete/truncated)
+#     -> customerwork_knowledge_vector_search_seconds_count{result="..."} （MybatisVectorStore）
 #
 # “只要发生就告警”的规则带有 unless ... offset 分支：计数器在第一次发生时才出现，起始值就是 1，
 # 只写 increase() 会漏掉每次重启后的第一次。规则行为由 ../tests/customerwork-alerts-test.yml 验证。

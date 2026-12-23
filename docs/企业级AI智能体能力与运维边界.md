@@ -121,7 +121,7 @@
 3. 复评在 Admin 长事务之外执行；只有运行完整、候选维度一致、目标用例通过、无新增回归且数据集未变化才可发布。
 4. 发布前重新组装当前候选并拒绝漂移；状态推进与 `ai_runtime_publish_task` 入队位于同一 Admin 事务。
 5. 数据库租约 Worker 等待任务全目标 `APPLIED`，再冻结 runtime revision、观察窗口、最小曝光量和复发基线。
-6. 同类信号超过阈值立即记为 `INEFFECTIVE`；窗口结束且 revision 曝光达标才为 `VERIFIED`，流量不足为
+6. 曝光与复发只计同一租户、新版本、窗口内同一问题的真实对话。同类信号超过阈值立即记为 `INEFFECTIVE`；窗口结束且 revision 曝光达标才为 `VERIFIED`，流量不足为
    `INCONCLUSIVE`。这三个结论都保留观察计数，不以“已经发布”替代线上效果证据。
 
 ## 3. 上线前必须完成的环境配置
@@ -148,7 +148,7 @@
 11. 应用 V91 迁移并校验 Agent 旧关联已回填不可变版本；为同步调用方单独授予
     `knowledge-base:source-sync`。上线前用重复 requestId、错误 expectedCheckpoint、质量失败和受限 ACL 四类用例验证 fail-closed。
 12. 应用客服库 V21 与 Admin V96；按业务流量校准 `admin.improvement.automation.observation-window-ms`、
-    `min-exposure-calls` 和 `max-recurrence-signals`，并向运营、评测和发布角色分别授予
+    `min-exposure-calls`（只计同一问题的提问，低频问题应调低或加长窗口）和 `max-recurrence-signals`，并向运营、评测和发布角色分别授予
     `improvement:manage`、`eval:run`、`agent:edit`。上线演练必须覆盖候选漂移、发布失败、信号复发和低流量四种结论。
 
 ## 4. 仍然存在的边界

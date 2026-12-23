@@ -128,7 +128,8 @@ class AfterSalesAuthorizationBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/approvals/AP-1/approve", "/approvals/AP-1/deny", "/approvals/AP-1/confirm-execution"})
+    @ValueSource(strings = {"/approvals/AP-1/approve", "/approvals/AP-1/deny", "/approvals/AP-1/confirm-execution",
+        "/approvals/AP-1/sync"})
     void handlingPermissionDoesNotGrantRefundApproval(String path) throws Exception {
         permissions = List.of("after-sales:view", "after-sales:handle");
         mvc.perform(json(path, "{\"note\":\"核对\"}")).andExpect(jsonPath("$.code").value(20001));
