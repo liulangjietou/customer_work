@@ -36,7 +36,7 @@ class InMemoryApprovalStoreTenantTest {
         TenantContext.set("tenant-B");
         assertFalse(store.decide("approval-A", ApprovalStatus.APPROVED, "operator", "note", 2L));
         assertFalse(store.claimExecution("approval-A", 3, 3L, "token"));
-        assertFalse(store.completeExecution("approval-A", "token", true, null));
+        assertFalse(store.completeExecution("approval-A", "token", "tester", true, null));
         assertEquals(ApprovalStatus.PENDING, request.getStatus());
     }
 
@@ -61,7 +61,7 @@ class InMemoryApprovalStoreTenantTest {
             () -> store.find("approval-A"), store::findAll, () -> store.findByStatus(ApprovalStatus.PENDING),
             () -> store.decide("approval-A", ApprovalStatus.APPROVED, "operator", null, 1L),
             () -> store.claimExecution("approval-A", 3, 1L, "token"),
-            () -> store.completeExecution("approval-A", "token", true, null),
+            () -> store.completeExecution("approval-A", "token", "tester", true, null),
             () -> store.recoverStuckExecutions(2L), () -> store.delete("approval-A"));
         assertAll(operations.stream().map(operation -> () ->
             assertThrows(TenantContextMissingException.class, operation::run)));

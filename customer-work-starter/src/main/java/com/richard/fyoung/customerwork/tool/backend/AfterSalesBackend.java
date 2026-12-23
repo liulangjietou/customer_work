@@ -2,6 +2,8 @@ package com.richard.fyoung.customerwork.tool.backend;
 
 import reactor.core.publisher.Mono;
 
+import java.util.function.Function;
+
 /**
  * 售后后端（扩展点）：对接你自己的退款规则引擎 / 工单系统。
  * 默认 {@link MockAfterSalesBackend}；提供自定义 Bean 即可覆盖。
@@ -22,10 +24,36 @@ public interface AfterSalesBackend {
 
     /**
      * 发起退款并给出工单号，使审批结论能够回写到该工单。
-     * 默认沿用 {@link #submitRefund}、不带工单号；会持久化工单的实现应覆盖本方法。
+     * 默认沿用 {@link #submitRefund}、不带工单号；会持久化工单的实现应覆盖本方法，
+     * 把 {@link RefundApplication#requestNo()} 与受理结果一起保存，并对同一请求号只受理一次。
      */
-    default Mono<RefundSubmission> submitRefundApplication(String orderId, String amount, String reason) {
-        return submitRefund(orderId, amount, reason).map(message -> new RefundSubmission(null, message));
+    default Mono<RefundSubmission> submitRefundApplication(RefundApplication application) {
+        return submitRefund(application.orderId(), application.amount(), application.reason())
+            .map(message -> new RefundSubmission(null, message));
+    }
+
+    /**
+     * 按请求号查询仍待处理的受理结果；没有受理过或已有结论时返回空。
+     *
+     * <p>独立业务系统应实现它：受理成功但响应丢失、或随后登记审批失败时，重试靠它找回原来那一笔，
+     * 否则会留下一张没有审批的退款单，并再生成一张新的。</p>
+     */
+    default Mono<RefundSubmission> findRefundSubmission(String requestNo) {
+        return Mono.empty();
+    }
+
+    /**
+     * 受理退款并登记后续动作（如人工审批）。
+     *
+     * <p>默认实现面向独立业务系统：两边不在同一个库，做不到同时成功，因此先按请求号找回已受理的结果，
+     * 没有才受理；登记失败会让调用方看到错误，重试时补上登记。与登记动作同库的实现应覆盖本方法，
+     * 在一个事务里完成两者。{@code registration} 可能随重试再次执行，须按工单号幂等。</p>
+     */
+    default <T> Mono<T> submitRefundApplication(RefundApplication application,
+                                                Function<RefundSubmission, T> registration) {
+        // 两个后端方法都在此刻调用以取得可信身份，真正的受理仍延迟到查询为空时
+        Mono<RefundSubmission> submission = submitRefundApplication(application);
+        return findRefundSubmission(application.requestNo()).switchIfEmpty(submission).map(registration);
     }
 
     /** 查询该订单退款、退货、换货与发票申请的处理进度。 */

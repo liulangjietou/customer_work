@@ -7,6 +7,8 @@ import com.richard.fyoung.customerwork.safety.security.AgentInvocationIdentity;
 import com.richard.fyoung.customerwork.safety.security.AgentInvocationIdentityContext;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.richard.fyoung.customerwork.tool.backend.AfterSalesBackend;
+import com.richard.fyoung.customerwork.tool.backend.RefundApplication;
+import com.richard.fyoung.customerwork.tool.backend.RefundSubmission;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -77,18 +79,18 @@ public class AfterSalesTools {
     public Mono<String> submitRefund(String orderId, String amount, String reason) {
         // 后端 Mono 可能切换线程；登记审批时必须恢复工具入口的主体和租户。
         AgentInvocationIdentity identity = AgentInvocationIdentity.capture();
-        String tenantId = approvalService == null ? null : TenantContext.require();
-        return backend.submitRefundApplication(orderId, amount, reason)
-            .map(submission -> {
-                if (approvalService == null) {
-                    return submission.message();
-                }
-                ApprovalRequest req = AgentInvocationIdentityContext.callWith(identity,
-                    () -> TenantContext.callWith(tenantId, () -> approvalService.submit(
-                        ApprovalType.REFUND, requireSessionId(), orderId, amount, reason,
-                        submission.refundNo())));
-                return submission.message() + "（审批单号 " + req.getId() + "，需人工坐席放行后执行打款）";
-            });
+        RefundApplication application = RefundApplication.of(identity, orderId, amount, reason);
+        if (approvalService == null) {
+            return backend.submitRefundApplication(application, RefundSubmission::message);
+        }
+        String tenantId = TenantContext.require();
+        return backend.submitRefundApplication(application, submission -> {
+            ApprovalRequest req = AgentInvocationIdentityContext.callWith(identity,
+                () -> TenantContext.callWith(tenantId, () -> approvalService.submit(
+                    ApprovalType.REFUND, requireSessionId(), orderId, amount, reason,
+                    submission.refundNo())));
+            return submission.message() + "（审批单号 " + req.getId() + "，需人工坐席放行后执行打款）";
+        });
     }
 
     private String requireSessionId() {

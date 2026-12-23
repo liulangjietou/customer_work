@@ -17,7 +17,8 @@ public interface ApprovalDecisionListener {
     /**
      * 资金动作已经执行（真实执行器成功，或人工登记线下打款）。
      *
-     * <p>在执行结果落定之后调用，异常只记日志：钱已经动了，不能因为回写失败把执行状态改回去再付一次。</p>
+     * <p>在执行结果落定之后调用。没有写成功必须抛出异常：执行结果不会因此改变，也不会再次付款，
+     * 审批单会保持“待同步”，由巡检反复调用本方法直到成功，所以实现必须幂等。</p>
      *
      * @param operator 登记人；由执行器自动完成时为 {@link PendingApprovalService#SYSTEM_OPERATOR}
      */

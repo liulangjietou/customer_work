@@ -53,6 +53,7 @@ public class CustomerWorkSchemaMigrator implements InitializingBean {
     private static final String KNOWLEDGE_PUBLICATION_MIRROR_VERSION = "29";
     private static final String SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION = "30";
     private static final String AFTER_SALES_DESK_MIRROR_VERSION = "31";
+    private static final String REFUND_CONSISTENCY_MIRROR_VERSION = "32";
 
     /** 两库 CREATE DATABASE 声明的排序规则，V22 起全部 cw_* 表对齐于此。 */
     private static final String TARGET_COLLATION = "utf8mb4_unicode_ci";
@@ -285,8 +286,11 @@ public class CustomerWorkSchemaMigrator implements InitializingBean {
             boolean afterSalesDeskMirror = columnExists(connection, "cw_approval", "refund_no")
                 && columnExists(connection, "cw_refund", "handled_at_ms")
                 && columnExists(connection, "cw_invoice_request", "handled_at_ms");
-            return afterSalesDeskMirror ? AFTER_SALES_DESK_MIRROR_VERSION
-                : SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION;
+            if (!afterSalesDeskMirror) return SENSITIVE_WORD_EXACT_TENANT_MIRROR_VERSION;
+            // V32 两张表各由一条 ALTER 完成，同 V31 的判断方式。
+            boolean refundConsistencyMirror = columnExists(connection, "cw_refund", "request_no")
+                && columnExists(connection, "cw_approval", "write_back_status");
+            return refundConsistencyMirror ? REFUND_CONSISTENCY_MIRROR_VERSION : AFTER_SALES_DESK_MIRROR_VERSION;
         }
     }
 

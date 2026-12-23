@@ -1,5 +1,14 @@
 package com.richard.fyoung.customerwork.capability.aftersales;
 
+import com.richard.fyoung.customerwork.capability.approval.WriteBackBacklog;
+import com.richard.fyoung.customerwork.capability.approval.WriteBackStatus;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.richard.fyoung.customerwork.capability.aftersales.AfterSalesDeskService.PendingSummary;
 import com.richard.fyoung.customerwork.capability.approval.ApprovalDecisionListener;
 import com.richard.fyoung.customerwork.capability.approval.ApprovalExecutionHandler;
@@ -70,12 +79,13 @@ class AfterSalesDeskIntegrationTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     private final String database = "cw_desk_" + UUID.randomUUID().toString().replace("-", "");
-    private final List<String> reminders = new ArrayList<>();
+    private final List<String> reminders = new CopyOnWriteArrayList<>();
     private boolean databaseCreated;
     private HikariDataSource dataSource;
     private JdbcTemplate jdbc;
     private RefundMapper refundMapper;
     private InvoiceRequestMapper invoiceMapper;
+    private ApprovalMapper approvalMapper;
     private MybatisApprovalStore store;
     private CustomerWorkTransactionExecutor transactions;
     private PendingWorkPublisher publisher;
@@ -103,7 +113,8 @@ class AfterSalesDeskIntegrationTest {
         var template = MybatisTestSupport.template(dataSource);
         refundMapper = template.getMapper(RefundMapper.class);
         invoiceMapper = template.getMapper(InvoiceRequestMapper.class);
-        store = new MybatisApprovalStore(template.getMapper(ApprovalMapper.class));
+        approvalMapper = template.getMapper(ApprovalMapper.class);
+        store = new MybatisApprovalStore(approvalMapper);
         TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         transactions = action -> tx.execute(status -> action.get());
         publisher = new PendingWorkPublisher(provider(new PendingWorkListener() {
@@ -118,7 +129,7 @@ class AfterSalesDeskIntegrationTest {
             }
         }));
         backend = new MybatisAfterSalesBackend(refundMapper, invoiceMapper,
-            template.getMapper(OrderMapper.class), publisher);
+            template.getMapper(OrderMapper.class), publisher, transactions);
     }
 
     @BeforeEach
@@ -208,6 +219,153 @@ class AfterSalesDeskIntegrationTest {
         assertTrue(refundState().startsWith("APPROVED:"), refundState());
     }
 
+    /** 审批登记失败时退款单必须一起回滚，否则会留下一张绕过审批、可直接处理的退款单。 */
+    @Test
+    void approvalFailureLeavesNoRefundAndRetryCreatesExactlyOnePair() {
+        AtomicBoolean failing = new AtomicBoolean(true);
+        MybatisApprovalStore flaky = new MybatisApprovalStore(approvalMapper) {
+            @Override
+            public void save(ApprovalRequest request) {
+                if (failing.get()) {
+                    throw new IllegalStateException("approval store unavailable");
+                }
+                super.save(request);
+            }
+        };
+        PendingApprovalService approvals = new PendingApprovalService(flaky, provider(null),
+            provider(writeBack()), provider(transactions), publisher);
+        AfterSalesTools tools = new AfterSalesTools(backend, approvals, "session-1");
+
+        assertThrows(IllegalStateException.class,
+            () -> asCustomer(() -> tools.submitRefund(ORDER, "299.00", "不想要了")));
+        assertEquals(0, count("cw_refund"), "审批没登记成功，不能留下退款单");
+        assertEquals(List.of(), reminders, "回滚的申请不能提醒坐席");
+
+        failing.set(false);
+        asCustomer(() -> tools.submitRefund(ORDER, "299.00", "不想要了"));
+        assertEquals(1, count("cw_refund"));
+        assertEquals(1, count("cw_approval"));
+        assertEquals(List.of("pending:REFUND_APPROVAL"), reminders);
+    }
+
+    /** 提交成功但响应丢失：客户用同样内容重试，得到原来那一对单号。 */
+    @Test
+    void replayedRefundReturnsTheOriginalPair() {
+        AfterSalesTools tools = new AfterSalesTools(backend, approvals(writeBack()), "session-1");
+        String first = asCustomer(() -> tools.submitRefund(ORDER, "299.00", "不想要了"));
+        String replayed = asCustomer(() -> tools.submitRefund(ORDER, "299", " 不想要了 "));
+
+        String refundNo = jdbc.queryForObject("SELECT refund_no FROM cw_refund", String.class);
+        String approvalId = jdbc.queryForObject("SELECT id FROM cw_approval", String.class);
+        assertTrue(first.contains(refundNo) && first.contains(approvalId), first);
+        assertTrue(replayed.contains(refundNo) && replayed.contains(approvalId), replayed);
+        assertTrue(replayed.contains("没有重复创建"), replayed);
+        assertEquals(1, reminders.size(), "重试不能重复提醒坐席");
+    }
+
+    @Test
+    void partialRefundsAndResubmissionAfterDecisionAreSeparateApplications() {
+        PendingApprovalService approvals = approvals(writeBack());
+        AfterSalesTools tools = new AfterSalesTools(backend, approvals, "session-1");
+        asCustomer(() -> tools.submitRefund(ORDER, "50.00", "左耳机坏了"));
+        asCustomer(() -> tools.submitRefund(ORDER, "50.00", "充电盒坏了"));
+        asCustomer(() -> tools.submitRefund(ORDER, "30.00", "左耳机坏了"));
+        assertEquals(3, count("cw_refund"), "同一订单的多次部分退款都要受理");
+
+        inTenant(approvals::list).forEach(request ->
+            inTenant(() -> approvals.deny(request.getId(), AGENT, "请补充凭证")));
+        asCustomer(() -> tools.submitRefund(ORDER, "50.00", "左耳机坏了"));
+        assertEquals(4, count("cw_refund"), "已有结论后可以用同样的内容重新申请");
+    }
+
+    @Test
+    void concurrentIdenticalRefundsProduceOnePair() throws Exception {
+        AfterSalesTools tools = new AfterSalesTools(backend, approvals(writeBack()), "session-1");
+        int parallel = 3;
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(parallel);
+        try {
+            List<Future<String>> replies = new ArrayList<>();
+            for (int i = 0; i < parallel; i++) {
+                replies.add(workers.submit(() -> {
+                    start.await();
+                    return asCustomer(() -> tools.submitRefund(ORDER, "299.00", "不想要了"));
+                }));
+            }
+            start.countDown();
+            String refundNo = null;
+            for (Future<String> reply : replies) {
+                String text = reply.get(20, TimeUnit.SECONDS);
+                refundNo = jdbc.queryForObject("SELECT refund_no FROM cw_refund", String.class);
+                assertTrue(text.contains(refundNo), text);
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+        assertEquals(1, count("cw_refund"));
+        assertEquals(1, count("cw_approval"));
+    }
+
+    /** 付款成功后售后工单写回失败：重启后的巡检补上，且不会再付一次。 */
+    @Test
+    void failedWriteBackIsCompensatedWithoutPayingAgain() {
+        List<String> paid = new ArrayList<>();
+        ApprovalExecutionHandler payout = context -> paid.add(context.request().getRefundNo());
+        AtomicBoolean orderStoreDown = new AtomicBoolean(true);
+        RefundApprovalWriteBack writeBack = writeBack();
+        ApprovalDecisionListener unstable = new ApprovalDecisionListener() {
+            @Override
+            public void onDecided(ApprovalRequest request) {
+                writeBack.onDecided(request);
+            }
+
+            @Override
+            public void onExecuted(ApprovalRequest request, String operator) {
+                if (orderStoreDown.get()) {
+                    throw new IllegalStateException("order store unavailable");
+                }
+                writeBack.onExecuted(request, operator);
+            }
+        };
+        PendingApprovalService approvals = approvals(unstable, payout);
+        ApprovalRequest request = submitRefund(approvals);
+        inTenant(() -> approvals.approve(request.getId(), AGENT));
+        assertTrue(progress().contains("审核通过"), "故障期间客户看到的是旧进度");
+        assertEquals(1, store.writeBackBacklog().count(), "积压必须可被监控看到");
+        assertEquals(request.getId(),
+            inTenant(() -> approvals.pageWriteBackPending(ORDER, 1, 20)).items().get(0).getId());
+
+        // 重启：全新的服务实例，只有数据库里的状态
+        PendingApprovalService restarted = approvals(unstable, payout);
+        ApprovalTimeoutScheduler scheduler = new ApprovalTimeoutScheduler(new CustomerWorkProperties(), restarted);
+        scheduler.retryWriteBacks();
+        assertEquals(1, store.writeBackBacklog().count(), "仍失败时继续保留");
+
+        orderStoreDown.set(false);
+        scheduler.retryWriteBacks();
+        scheduler.retryExecutionFailures();
+        assertTrue(progress().contains("款项已付出"), progress());
+        assertEquals("COMPLETED:system:退款执行成功", refundState());
+        assertEquals(WriteBackBacklog.EMPTY, store.writeBackBacklog());
+        assertEquals(1, paid.size(), "补写不能触发第二次付款");
+    }
+
+    /** 工单状态与付款结果对不上时不能自动改写，留给人工核对。 */
+    @Test
+    void mismatchedRefundStaysInBacklogUntilResolvedManually() {
+        PendingApprovalService approvals = approvals(writeBack(), context ->
+            jdbc.update("UPDATE cw_refund SET status = 'DENIED'"));
+        ApprovalRequest request = submitRefund(approvals);
+        inTenant(() -> approvals.approve(request.getId(), AGENT));
+        assertThrows(IllegalStateException.class, () -> inTenant(() -> approvals.syncWriteBack(request.getId())));
+        assertEquals(0, inTenant(approvals::retryWriteBacks));
+
+        jdbc.update("UPDATE cw_refund SET status = 'APPROVED'");
+        assertEquals(WriteBackStatus.SYNCED,
+            inTenant(() -> approvals.syncWriteBack(request.getId())).getWriteBackStatus());
+        assertTrue(refundState().startsWith("COMPLETED:"), refundState());
+    }
+
     @Test
     void refundWithApprovalCannotBypassApproval() {
         PendingApprovalService approvals = approvals(writeBack());
@@ -289,6 +447,10 @@ class AfterSalesDeskIntegrationTest {
     private ApprovalRequest submitRefund(PendingApprovalService approvals) {
         asCustomer(() -> new AfterSalesTools(backend, approvals, "session-1").submitRefund(ORDER, "299.00", "不想要了"));
         return inTenant(approvals::list).get(0);
+    }
+
+    private int count(String table) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
     }
 
     private String progress() {

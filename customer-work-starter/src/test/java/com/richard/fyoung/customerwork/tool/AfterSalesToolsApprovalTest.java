@@ -1,5 +1,13 @@
 package com.richard.fyoung.customerwork.tool;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
+import java.util.List;
+import com.richard.fyoung.customerwork.tool.backend.RefundSubmission;
+import com.richard.fyoung.customerwork.tool.backend.RefundApplication;
+import com.richard.fyoung.customerwork.capability.approval.InMemoryApprovalStore;
+import com.richard.fyoung.customerwork.capability.approval.ApprovalRequest;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContextMissingException;
 import org.junit.jupiter.api.AfterEach;
@@ -22,9 +30,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 
 /**
  * 退款工具与审批闭环的接线单测：注入 PendingApprovalService 后，submitRefund 登记待审单且回执带审批单号；
@@ -65,10 +74,9 @@ class AfterSalesToolsApprovalTest {
 
     @Test
     void backendCompletesAfterToolReturnsAndBothThreadsKeepTheirOwnContext() throws Exception {
-        var backend = mock(AfterSalesBackend.class);
+        var backend = mock(AfterSalesBackend.class, CALLS_REAL_METHODS);
         var backendReply = new CompletableFuture<String>();
-        when(backend.submitRefundApplication("O1", "9.00", "测试")).thenCallRealMethod();
-        when(backend.submitRefund("O1", "9.00", "测试")).thenReturn(Mono.fromFuture(backendReply));
+        doReturn(Mono.fromFuture(backendReply)).when(backend).submitRefund("O1", "9.00", "测试");
         var service = new PendingApprovalService();
         var tools = new AfterSalesTools(backend, service, "session-A");
         TenantContext.set("tenant-A");
@@ -93,6 +101,46 @@ class AfterSalesToolsApprovalTest {
         } finally {
             worker.shutdownNow();
         }
+    }
+
+    /** 独立业务系统已受理、审批登记却失败：重试应找回原来那一笔，而不是再受理一次。 */
+    @Test
+    void retryAfterRegistrationFailureReusesTheRemoteReceipt() {
+        Map<String, RefundSubmission> receipts = new ConcurrentHashMap<>();
+        var backend = new MockAfterSalesBackend() {
+            @Override
+            public Mono<RefundSubmission> submitRefundApplication(RefundApplication application) {
+                return Mono.fromSupplier(() -> {
+                    var submission = new RefundSubmission("RF-" + (receipts.size() + 1), "已受理");
+                    receipts.put(application.requestNo(), submission);
+                    return submission;
+                });
+            }
+
+            @Override
+            public Mono<RefundSubmission> findRefundSubmission(String requestNo) {
+                return Mono.defer(() -> Mono.justOrEmpty(receipts.get(requestNo)));
+            }
+        };
+        TenantContext.set("tenant-A");
+        AtomicBoolean failing = new AtomicBoolean(true);
+        var service = new PendingApprovalService(new InMemoryApprovalStore() {
+            @Override
+            public void save(ApprovalRequest request) {
+                if (failing.get()) {
+                    throw new IllegalStateException("approval store unavailable");
+                }
+                super.save(request);
+            }
+        });
+        var tools = new AfterSalesTools(backend, service, "session-A");
+        assertThrows(IllegalStateException.class, () -> tools.submitRefund("O1", "9.00", "测试").block());
+
+        failing.set(false);
+        tools.submitRefund("O1", "9.00", "测试").block();
+        tools.submitRefund("O1", "9.00", "测试").block();
+        assertEquals(1, receipts.size(), "同一请求只能受理一次");
+        assertEquals(List.of("RF-1"), service.list().stream().map(ApprovalRequest::getRefundNo).toList());
     }
 
     @Test

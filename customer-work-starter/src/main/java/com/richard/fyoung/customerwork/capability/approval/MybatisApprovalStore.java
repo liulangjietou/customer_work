@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.richard.fyoung.customerwork.core.common.PageResult;
 import com.richard.fyoung.customerwork.safety.tenant.CrossTenantOperations;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
+import com.richard.fyoung.customerwork.capability.approval.entity.ApprovalBacklogDO;
 import com.richard.fyoung.customerwork.capability.approval.entity.ApprovalRequestDO;
 import com.richard.fyoung.customerwork.capability.approval.mapper.ApprovalMapper;
 import org.slf4j.Logger;
@@ -69,7 +70,7 @@ public class MybatisApprovalStore implements ApprovalStore {
     }
 
     @Override
-    public boolean completeExecution(String id, String fencingToken,
+    public boolean completeExecution(String id, String fencingToken, String operator,
                                      boolean success, String failureReason) {
         ApprovalRequest request = find(id).orElse(null);
         if (request == null || request.getExecutionStatus() != ExecutionStatus.EXECUTING
@@ -80,7 +81,27 @@ public class MybatisApprovalStore implements ApprovalStore {
         String marker = request.getExecutionFailureReason();
         return mapper.completeExecution(id, marker,
             success ? ExecutionStatus.EXECUTED.name() : ExecutionStatus.EXECUTE_FAILED.name(),
-            success ? null : failureReason) == 1;
+            success ? null : failureReason, success ? operator : null, success ? System.currentTimeMillis() : 0) == 1;
+    }
+
+    @Override
+    public PageResult<ApprovalRequest> pageWriteBackPending(String orderId, int page, int size) {
+        IPage<ApprovalRequestDO> rows = mapper.selectPage(Page.of(page, size), scoped()
+            .eq("write_back_status", WriteBackStatus.PENDING.name())
+            .eq(orderId != null, "order_id", orderId)
+            .orderByAsc("executed_at_ms", "id"));
+        return new PageResult<>(rows.getTotal(), toDomainList(rows.getRecords()));
+    }
+
+    @Override
+    public void markWriteBackSynced(String id) {
+        mapper.markWriteBackSynced(id);
+    }
+
+    @Override
+    public WriteBackBacklog writeBackBacklog() {
+        ApprovalBacklogDO backlog = CrossTenantOperations.execute(mapper::selectWriteBackBacklog);
+        return new WriteBackBacklog(backlog.getPendingCount(), backlog.getOldestExecutedAtMs());
     }
 
     @Override
@@ -215,6 +236,9 @@ public class MybatisApprovalStore implements ApprovalStore {
             ExecutionStatus.valueOf(entity.getExecutionStatus()),
             entity.getExecutionFailureReason(),
             entity.getExecutionAttempts(),
-            entity.getRefundNo());
+            entity.getRefundNo(),
+            entity.getExecutedBy(),
+            entity.getExecutedAtMs(),
+            WriteBackStatus.valueOf(entity.getWriteBackStatus()));
     }
 }

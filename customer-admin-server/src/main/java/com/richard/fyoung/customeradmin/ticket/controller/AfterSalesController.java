@@ -73,6 +73,13 @@ public class AfterSalesController {
         return Result.success(client.confirmExecution(id));
     }
 
+    @SaCheckPermission("after-sales:approve")
+    @OperationLog(operation = "重新同步售后工单", target = TARGET)
+    @PostMapping("/approvals/{id}/sync")
+    public Result<RefundApprovalVO> syncWriteBack(@PathVariable String id) {
+        return Result.success(client.syncWriteBack(id));
+    }
+
     @SaCheckPermission("after-sales:view")
     @GetMapping("/requests")
     public Result<AfterSalesPageResult<AfterSalesRequestVO>> requests(AfterSalesPageQuery query) {

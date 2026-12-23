@@ -10,6 +10,7 @@ export interface AfterSalesSummary {
 
 export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'DENIED'
 export type ExecutionStatus = 'NOT_APPLICABLE' | 'EXECUTING' | 'EXECUTED' | 'EXECUTE_FAILED'
+export type WriteBackStatus = 'NONE' | 'PENDING' | 'SYNCED'
 export type AfterSalesType = 'REFUND' | 'RETURN' | 'EXCHANGE'
 export type AfterSalesStatus = 'PENDING' | 'APPROVED' | 'DENIED' | 'COMPLETED'
 export type InvoiceStatus = 'PENDING' | 'ISSUED' | 'REJECTED'
@@ -29,6 +30,7 @@ export interface RefundApprovalVO {
   executionStatus: ExecutionStatus
   executionFailureReason: string | null
   executionAttempts: number
+  writeBackStatus: WriteBackStatus
 }
 
 export interface AfterSalesRequestVO {
@@ -78,6 +80,12 @@ export const APPROVAL_STATUS_LABELS: Record<ApprovalStatus, string> = {
   DENIED: '已拒绝',
 }
 
+/** 列表筛选项：审批状态之外，单独列出已付款但售后工单还没更新的单据。 */
+export const APPROVAL_FILTER_LABELS: Record<string, string> = {
+  ...APPROVAL_STATUS_LABELS,
+  WRITE_BACK_PENDING: '已付款，工单待更新',
+}
+
 export const REQUEST_TYPE_LABELS: Record<AfterSalesType, string> = {
   REFUND: '退款',
   RETURN: '退货',
@@ -122,6 +130,11 @@ export function payoutState(row: RefundApprovalVO): { label: string; tag: TagTyp
 /** 未付出且没有正在执行的付款时，才允许登记线下付款。 */
 export function canConfirmPayout(row: RefundApprovalVO): boolean {
   return row.status === 'APPROVED' && ['NOT_APPLICABLE', 'EXECUTE_FAILED'].includes(row.executionStatus)
+}
+
+/** 款已付出但售后工单没更新：客户此时查到的仍是旧进度。 */
+export function awaitsOrderSync(row: RefundApprovalVO): boolean {
+  return row.executionStatus === 'EXECUTED' && row.writeBackStatus === 'PENDING'
 }
 
 export function formatAfterSalesTime(ms: number): string {

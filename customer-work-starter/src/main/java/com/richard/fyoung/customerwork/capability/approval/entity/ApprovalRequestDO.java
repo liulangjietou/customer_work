@@ -65,4 +65,13 @@ public class ApprovalRequestDO {
 
     /** 关联售后工单号。 */
     private String refundNo;
+
+    /** 款项付出的登记人。 */
+    private String executedBy;
+
+    /** 款项付出的登记时间戳（毫秒，0=未付出）。 */
+    private long executedAtMs;
+
+    /** 业务单据同步进度枚举 name。 */
+    private String writeBackStatus;
 }

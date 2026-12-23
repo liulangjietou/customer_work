@@ -66,6 +66,10 @@ public class CustomerWorkAfterSalesClient {
         return post(APPROVALS_PATH + "/{id}/confirm-execution", id, null, RefundApprovalVO.class);
     }
 
+    public RefundApprovalVO syncWriteBack(String id) {
+        return post(APPROVALS_PATH + "/{id}/sync", id, null, RefundApprovalVO.class);
+    }
+
     public AfterSalesPageResult<AfterSalesRequestVO> pageRequests(AfterSalesPageQuery query) {
         return page(REQUESTS_PATH, query, REQUEST_PAGE);
     }

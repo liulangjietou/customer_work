@@ -36,9 +36,12 @@
           AND execution_attempts &lt; #{maxAttempts}
     </update>
 
+    <!-- 执行结果与“待同步”标记由同一条语句写入，进程在此之后退出也能由巡检补写。 -->
     <update id="completeExecution">
         UPDATE cw_approval
-        SET execution_status = #{target}, execution_failure_reason = #{failureReason}
+        SET execution_status = #{target}, execution_failure_reason = #{failureReason},
+            executed_by = #{operator}, executed_at_ms = #{executedAtMs},
+            write_back_status = IF(#{target} = 'EXECUTED' AND refund_no IS NOT NULL, 'PENDING', write_back_status)
         WHERE id = #{id}
           AND status = 'APPROVED'
           AND execution_status = 'EXECUTING'
@@ -55,6 +58,17 @@
               AS UNSIGNED) &lt; #{startedBeforeMs}
     </update>
 
+    <update id="markWriteBackSynced">
+        UPDATE cw_approval SET write_back_status = 'SYNCED'
+        WHERE id = #{id} AND write_back_status = 'PENDING'
+    </update>
+
+    <select id="selectWriteBackBacklog"
+            resultType="com.richard.fyoung.customerwork.capability.approval.entity.ApprovalBacklogDO">
+        SELECT COUNT(*) AS pending_count, COALESCE(MIN(executed_at_ms), 0) AS oldest_executed_at_ms
+        FROM cw_approval WHERE write_back_status = 'PENDING'
+    </select>
+
     <update id="claimReminder">
         UPDATE cw_approval SET reminded_at_ms = #{remindedAtMs}
         WHERE id = #{id} AND status = 'PENDING' AND reminded_at_ms = 0
@@ -63,6 +77,7 @@
     <select id="selectActiveTenants" resultType="java.lang.String">
         SELECT DISTINCT tenant_id FROM cw_approval
         WHERE status = 'PENDING'
+           OR write_back_status = 'PENDING'
            OR (status = 'APPROVED' AND execution_status IN ('NOT_APPLICABLE', 'EXECUTING', 'EXECUTE_FAILED'))
     </select>
 </mapper>

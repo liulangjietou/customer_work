@@ -77,10 +77,14 @@ CREATE TABLE IF NOT EXISTS `cw_approval` (
     `execution_attempts`        INT DEFAULT 0 COMMENT '下游执行尝试次数',
     `refund_no`                 VARCHAR(64) NULL COMMENT '关联售后工单号（cw_refund.refund_no）',
     `reminded_at_ms`            BIGINT NOT NULL DEFAULT 0 COMMENT '超时提醒发出时间（0=未提醒）',
+    `executed_by`               VARCHAR(64) NULL COMMENT '款项付出的登记人（自动执行为 system）',
+    `executed_at_ms`            BIGINT NOT NULL DEFAULT 0 COMMENT '款项付出的登记时间（0=未付出）',
+    `write_back_status`         VARCHAR(16) NOT NULL DEFAULT 'NONE' COMMENT '售后工单同步进度：NONE/PENDING/SYNCED',
     INDEX `idx_approval_status` (`status`),
     INDEX `idx_approval_created` (`created_at_ms`),
     INDEX `idx_approval_tenant` (`tenant_id`),
-    INDEX `idx_approval_refund` (`tenant_id`, `refund_no`)
+    INDEX `idx_approval_refund` (`tenant_id`, `refund_no`),
+    INDEX `idx_approval_write_back` (`write_back_status`, `executed_at_ms`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- =============================================================================
@@ -435,10 +439,12 @@ CREATE TABLE IF NOT EXISTS `cw_refund` (
     `amount`         DECIMAL(10,2) COMMENT '退款金额（退货/换货可空）',
     `reason`         VARCHAR(500) COMMENT '诉求原因',
     `new_spec`       VARCHAR(128) COMMENT '换货目标规格',
+    `request_no`     CHAR(64) NULL COMMENT '业务请求号（仅待处理期间有值，识别重试）',
     `created_at_ms`  BIGINT NOT NULL COMMENT '创建时间戳（毫秒）',
     `operator`       VARCHAR(64) NULL COMMENT '最近处理人',
     `handle_note`    VARCHAR(500) NULL COMMENT '最近处理说明',
     `handled_at_ms`  BIGINT NOT NULL DEFAULT 0 COMMENT '最近处理时间戳（毫秒，0=未处理）',
+    UNIQUE INDEX `uk_refund_request` (`tenant_id`, `request_no`),
     INDEX `idx_refund_order` (`order_id`, `created_at_ms`),
     INDEX `idx_refund_tenant` (`tenant_id`),
     INDEX `idx_refund_desk` (`tenant_id`, `status`, `created_at_ms`)
