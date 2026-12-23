@@ -19,7 +19,8 @@ public class MockOrderBackend implements OrderBackend {
 
     private static final Map<String, Map<String, String>> MOCK_ORDERS = Map.of(
         "20260613001", Map.of("status", OrderStatuses.SHIPPED, "amount", "299.00", "createTime", "2026-06-10"),
-        "20260613002", Map.of("status", "已签收", "amount", "1599.00", "createTime", "2026-05-20")
+        "20260613002", Map.of("status", OrderStatuses.RECEIVED, "amount", "1599.00", "createTime", "2026-05-20"),
+        "20260613003", Map.of("status", OrderStatuses.PENDING_SHIPMENT, "amount", "89.00", "createTime", "2026-06-12")
     );
 
     @Override
@@ -51,10 +52,16 @@ public class MockOrderBackend implements OrderBackend {
     @Override
     public Mono<String> modifyAddress(String orderId, String newAddress) {
         log.info("[MockOrderBackend] 改地址: order={}, addr={}", orderId, newAddress);
-        return Mono.fromSupplier(() ->
-                MOCK_ORDERS.containsKey(orderId)
-                    ? "订单 " + orderId + " 收货地址已更新为「" + newAddress + "」，将按新地址派送。"
-                    : "未查询到订单 " + orderId + "，无法改址，请核对订单号。")
+        return Mono.fromSupplier(() -> {
+                Map<String, String> order = MOCK_ORDERS.get(orderId);
+                if (order == null) {
+                    return "未查询到订单 " + orderId + "，无法改址，请核对订单号。";
+                }
+                return OrderStatuses.ADDRESS_EDITABLE_BY_USER.contains(order.get("status"))
+                    ? "订单 " + orderId + " 收货地址已更新为「" + newAddress + "」。"
+                    : "订单 " + orderId + " 当前状态为「" + order.get("status")
+                        + "」，不能自助修改收货地址，地址未变更；如已发货，需联系承运方或转人工处理。";
+            })
             .delayElement(Duration.ofMillis(90));
     }
 

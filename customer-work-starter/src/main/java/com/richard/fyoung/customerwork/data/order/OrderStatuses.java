@@ -23,6 +23,13 @@ public final class OrderStatuses {
     /** 允许用户自助取消的状态：已发货之后只能走售后，不能直接取消。 */
     public static final List<String> CANCELLABLE = List.of(PENDING_PAYMENT, PAID, PENDING_SHIPMENT);
 
+    /** 允许用户自助改址的状态：发货之后改库里的地址不会改变包裹去向，只会让用户以为改成了。 */
+    public static final List<String> ADDRESS_EDITABLE_BY_USER = List.of(PENDING_PAYMENT, PAID, PENDING_SHIPMENT);
+
+    /** 坐席比用户多一种“已发货”：坐席可以先联系承运方改派，再回来登记；签收、取消、退款之后谁都不能改。 */
+    public static final List<String> ADDRESS_EDITABLE_BY_AGENT =
+        List.of(PENDING_PAYMENT, PAID, PENDING_SHIPMENT, SHIPPED);
+
     private OrderStatuses() {
     }
 }

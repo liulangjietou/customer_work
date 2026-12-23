@@ -47,8 +47,11 @@ class OrderToolsTest {
 
     @Test
     void modifyAddress_shouldUpdateForKnownOrder() {
-        StepVerifier.create(tools.modifyAddress("20260613001", "上海市浦东新区xx路1号"))
+        StepVerifier.create(tools.modifyAddress("20260613003", "上海市浦东新区xx路1号"))
             .assertNext(r -> assertTrue(r.contains("地址已更新")))
+            .verifyComplete();
+        StepVerifier.create(tools.modifyAddress("20260613001", "上海市浦东新区xx路1号"))
+            .assertNext(r -> assertTrue(r.contains("地址未变更"), "已发货的订单不能自助改址"))
             .verifyComplete();
     }
 

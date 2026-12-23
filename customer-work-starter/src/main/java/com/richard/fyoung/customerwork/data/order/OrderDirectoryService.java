@@ -21,6 +21,9 @@ import java.util.Optional;
  *
  * <p><b>取消约束</b>：仅未发货（待支付 / 已支付 / 待发货）可取消；已发货及之后（已签收 / 已取消 / 已退款等）
  * 返回 {@link OrderMutationResult#STATE_CONFLICT}，由接入层 fast-fail 为 409。</p>
+ *
+ * <p><b>改址约束</b>：用户自助仅限未发货；坐席可多改“已发货”（须先与承运方确认改派），已签收 / 已取消 / 已退款
+ * 同样返回 {@link OrderMutationResult#STATE_CONFLICT}。</p>
  * @author owlzhangfq@gmail.com
  */
 @Service
@@ -50,9 +53,10 @@ public class OrderDirectoryService {
         return Optional.ofNullable(orderMapper.detailForAgent(TenantContext.require(), orderId));
     }
 
-    /** 改址只更新当前租户；零行时核对当前事实，不能把并发删除报告为成功。 */
+    /** 改址只更新当前租户中尚未签收、取消或退款的订单；零行时核对当前事实，区分重复提交、状态冲突与不存在。 */
     public OrderMutationResult modifyAddress(String orderId, String newAddress) {
-        int affected = orderMapper.modifyAddressForAgent(TenantContext.require(), orderId, newAddress);
+        int affected = orderMapper.modifyAddressForAgent(TenantContext.require(), orderId, newAddress,
+            OrderStatuses.ADDRESS_EDITABLE_BY_AGENT);
         if (affected == 1) {
             return OrderMutationResult.OK;
         }
