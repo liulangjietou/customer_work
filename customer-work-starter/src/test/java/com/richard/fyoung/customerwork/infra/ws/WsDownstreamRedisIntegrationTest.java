@@ -94,6 +94,9 @@ class WsDownstreamRedisIntegrationTest {
     @Test
     void reconnectingToAnotherReplica_shouldRetireTheOldConnection() {
         List<String> stale = first.connectUser(TENANT_A, "u1");
+        // 先后按毫秒时间戳判断，同一毫秒内建连时留下哪一条是随机的，这里要确保第二条确实更晚
+        long connectedAt = System.currentTimeMillis();
+        await(() -> System.currentTimeMillis() > connectedAt);
         List<String> current = second.connectUser(TENANT_A, "u1");
         await(() -> first.registry.onlineUsers() == 0);
 
