@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.channel.RuntimePublishProperties;
 import com.richard.fyoung.customeradmin.aiconfig.channel.publish.CustomerWorkConfigPublisher;
 import com.richard.fyoung.customeradmin.config.VibeCodingWorkspaceProperties;
+import com.richard.fyoung.customeradmin.sftp.file.VersionStorage;
 import com.richard.fyoung.customeradmin.tenant.offboarding.data.JdbcTenantDataStore;
 import com.richard.fyoung.customeradmin.tenant.offboarding.data.ObjectTenantDataStore;
 import com.richard.fyoung.customeradmin.tenant.offboarding.data.PublishedConfigTenantDataStore;
@@ -121,6 +122,9 @@ public class TenantDataStores implements DisposableBean {
         MinioClient workspaces = client(workspace.getEndpoint(), workspace.getAccessKey(), workspace.getSecretKey());
         String customerBucket = properties.getCustomerAttachmentBucket();
         return new ObjectTenantDataStore(List.of(
+            new TenantObjectGroup("sftp-versions", attachments, minio.getBucket(),
+                tenantId -> ObjectTenantDataStore.listByPrefix(attachments, minio.getBucket(),
+                    VersionStorage.prefix(tenantId))),
             new TenantObjectGroup("admin-attachments", attachments, minio.getBucket(),
                 objectKeyMapper::attachmentPaths),
             new TenantObjectGroup("customer-attachments", attachments, customerBucket,

@@ -6,6 +6,7 @@ import type { Component } from 'vue'
  * 不在这里，走 router/index.ts 里单独的通配路由。
  */
 export const staticRouteComponents: Record<string, () => Promise<Component>> = {
+  '/tools/sftp': () => import('@/views/sftp/SftpView.vue'),
   '/system/user': () => import('@/views/system/UserManage.vue'),
   '/system/role': () => import('@/views/system/RoleManage.vue'),
   '/system/log': () => import('@/views/system/OperationLog.vue'),

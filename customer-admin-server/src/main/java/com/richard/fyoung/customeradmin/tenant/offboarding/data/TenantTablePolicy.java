@@ -46,6 +46,7 @@ public record TenantTablePolicy(Map<String, String> retained, Set<String> platfo
                 Map.entry("ai_model_config", Set.of("api_key")),
                 Map.entry("ai_model_experiment", Set.of("assignment_salt")),
                 Map.entry("ai_secret_material", Set.of("cipher_text")),
+                Map.entry("tool_sftp_connection", Set.of("password_cipher", "private_key_cipher", "passphrase_cipher")),
                 Map.entry("sql_datasource", Set.of("password")),
                 Map.entry("sys_user", Set.of("password")),
                 Map.entry("workbench_site", Set.of("password")),

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.richard.fyoung.customeradmin.sftp.connection.mapper.SftpConnectionMapper">
+    <select id="users" resultType="com.richard.fyoung.customeradmin.sftp.connection.SftpActivity$Subject">
+        SELECT id, username FROM sys_user
+        WHERE tenant_id = #{tenantId} AND status = 1 AND approval_status = 'APPROVED' AND deleted = 0
+        ORDER BY username
+    </select>
+
+    <select id="roles" resultType="com.richard.fyoung.customeradmin.sftp.connection.SftpActivity$Subject">
+        SELECT id, role_name FROM sys_role
+        WHERE tenant_id = #{tenantId} AND status = 1 AND deleted = 0 ORDER BY role_name
+    </select>
+
+    <select id="lock" resultType="com.richard.fyoung.customeradmin.sftp.connection.entity.SftpConnection">
+        SELECT * FROM tool_sftp_connection WHERE tenant_id = #{tenantId} AND id = #{id} FOR UPDATE
+    </select>
+
+    <insert id="visit">
+        INSERT INTO tool_sftp_location (tenant_id, user_id, connection_id, kind, path, path_hash)
+        VALUES (#{tenantId}, #{userId}, #{connectionId}, #{kind}, #{path}, SHA2(#{path}, 256))
+        ON DUPLICATE KEY UPDATE visited_at = CURRENT_TIMESTAMP(6)
+    </insert>
+
+    <select id="locations" resultType="com.richard.fyoung.customeradmin.sftp.connection.SftpActivity$Location">
+        SELECT id, connection_id, path FROM tool_sftp_location
+        WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND kind = #{kind}
+          AND connection_id IN
+          <foreach collection="connectionIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY visited_at DESC, id DESC
+        <if test="kind.name() == 'RECENT'">LIMIT 30</if>
+    </select>
+
+    <delete id="removeBookmark">
+        DELETE FROM tool_sftp_location
+        WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND kind = 'BOOKMARK' AND id = #{id}
+    </delete>
+
+    <delete id="removeLocations">
+        DELETE FROM tool_sftp_location WHERE tenant_id = #{tenantId} AND connection_id = #{connectionId}
+    </delete>
+
+    <insert id="audit">
+        INSERT INTO tool_sftp_operation_log (tenant_id, connection_id, user_id, action, path, success)
+        VALUES (#{tenantId}, #{connectionId}, #{userId}, #{action}, #{path}, #{success})
+    </insert>
+
+    <select id="logs" resultType="com.richard.fyoung.customeradmin.sftp.connection.SftpActivity$Log">
+        SELECT id, user_id, action, path, success, created_at FROM tool_sftp_operation_log
+        WHERE tenant_id = #{tenantId} AND connection_id = #{connectionId}
+        ORDER BY id DESC LIMIT 100
+    </select>
+</mapper>

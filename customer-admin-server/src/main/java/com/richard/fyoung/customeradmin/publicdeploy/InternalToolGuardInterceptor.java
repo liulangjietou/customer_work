@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -16,7 +17,7 @@ import java.util.List;
 /**
  * 对外开放实例上的内部运维工具下架闸门。
  *
- * <p>拦的是三个前缀：{@code /api/sql/**}（SQL 客户端与数据源配置）、
+ * <p>拦的是四个前缀：{@code /api/sftp/**}（远程文件）、{@code /api/sql/**}（SQL 客户端与数据源配置）、
  * {@code /api/workbench/**}（内网账号本、个人令牌、脚本回调）、{@code /api/devtools/**}（开发者工具箱）。
  * 它们能在已配数据源上执行任意语句、读出目标站点密码、以服务端身份发起 HTTP 请求，
  * 破坏面与调用者是谁无关，因此对外实例上一律拒绝，超管也不例外。</p>
@@ -39,6 +40,7 @@ public class InternalToolGuardInterceptor implements HandlerInterceptor {
      * 匹配按路径段落地，见 {@link #blocked(String)}。</p>
      */
     static final List<String> BLOCKED_NAMESPACES = List.of(
+        "/api/sftp",
         "/api/sql",
         "/api/workbench",
         "/api/devtools");
@@ -65,7 +67,9 @@ public class InternalToolGuardInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
         String uri = request.getRequestURI();
-        if (!blocked(uri)) {
+        // 按 Spring 实际匹配到的路由再校验一次，防止部署在自定义上下文路径时遗漏内部工具。
+        Object matched = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (!blocked(uri) && !(matched instanceof String route && blocked(route))) {
             return true;
         }
         log.info("internal tool endpoint rejected on public deployment, uri={}", uri);

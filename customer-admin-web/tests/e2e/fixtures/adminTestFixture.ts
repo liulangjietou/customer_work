@@ -202,6 +202,8 @@ const API_FIXTURES: readonly ApiFixture[] = [
   { method: 'GET', path: '/subject-quota/hits', value: [] },
   { method: 'GET', path: '/subject-quota/hits/rank', value: [] },
 
+  { method: 'GET', path: '/sftp/connections', value: [] },
+  { method: 'GET', path: '/sftp/locations', value: { bookmarks: [], recent: [] } },
   // 工单、项目、SQL 与工作台
   { method: 'GET', path: '/ticket/page', value: { total: 0, items: [] } },
   {

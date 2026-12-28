@@ -10,6 +10,7 @@
 | `customer-work-starter` | 可复用智能体基础设施（模型/记忆/RAG/工具SPI/中间件/调度等），`@AutoConfiguration` 自动装配 |
 | `customer-work-app-server` | 可运行客服示例（端口 8080） |
 | `customer-channel` | 多渠道接入演示模块（官方五套前端能力接入：admin/chat-completions/AG-UI/Studio/Channel，端口 8081），非主链路必需 |
+| `customer-tools` | 独立 Java 工具模块，SFTP 连接、远程文件操作及预览。由 Admin 集成，详见 [使用手册](docs/SFTP文件管理.md) |
 | `customer-admin-server` | 后台管理系统后端（Spring MVC + MyBatis-Plus + Sa-Token，端口 8082，独立库 `customer_admin`；**登录态存 Redis**，Redis 不可达则登录 fail-closed，见 `AdminSaTokenDaoConfig`） |
 | `customer-work-gateway` | 可选统一入口网关（Spring Cloud Gateway + Nacos 服务发现，端口 8888，聚合 8080 / 8082），非主链路必需 |
 | `customer-admin-web` | 后台管理前端（Vue3+TS+Vite+Element Plus，**非 Maven 模块**，端口 5174） |
@@ -1268,9 +1269,9 @@ mvn -gs scripts/settings-central-direct.xml -s scripts/settings-central-direct.x
   服务端、Skill 含代码执行、SQL 客户端跑任意语句、HTTP 工具是现成 SSRF 面）；视野是全平台
   而非本租户（计费/SLO/死信/敏感词库与命中/限流规则/编码审计）。
   `ControlPlanePermissionsTest` 对此下断言，新增权限族先回答那个问题再决定进哪一档；
-  ② **内部工具是「控制面专属」与「对外下架」的交集，两个判定必须同时成立**：只判前者，
-  对外实例上超管仍看得到 SQL 客户端菜单（点进去必然 403）；只判后者，内网实例的租户管理员
-  会拿到能跑任意 SQL 的权限。菜单过滤与接口拦截共用 `internalToolFamilies()` 一份清单；
+  ② **内部工具分开判断控制面权限与公开部署下架**。SQL 客户端、HTTP 工具的两个判断都要保留。
+  SFTP 允许在同租户内共享已配置连接，配置服务器还需控制面身份和 `sftp-admin:create`。
+  V119 起，公开部署隐藏整组 SFTP 菜单，`InternalToolGuardInterceptor` 拦截对应接口。
   ③ **`InternalToolGuardInterceptor` 必须排在 Sa-Token 之前**（`HIGHEST_PRECEDENCE`）：
   `/api/workbench/agent/**` 是免登接口（ScriptCat 回调走 X-Workbench-Token），排在登录校验
   之后就永远轮不到它——那恰恰是对外实例上最该堵的一条；

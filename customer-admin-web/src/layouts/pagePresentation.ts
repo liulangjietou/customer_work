@@ -11,6 +11,11 @@ export type PageTemplate = 'list' | 'dashboard' | 'console'
  * 动态菜单仍以服务端下发的名称为准；这里提供稳定的视觉语境与未知路由兜底。
  */
 export const PAGE_PRESENTATIONS: Readonly<Record<string, PagePresentation>> = {
+  '/tools/sftp': {
+    eyebrow: 'FILE TRANSFER',
+    title: 'SFTP 文件管理',
+    description: '双击文件查看内容，或并排打开两个目录传输文件、比较差异。',
+  },
   '/system/user': {
     eyebrow: 'IDENTITY & ACCESS',
     title: '用户管理',
@@ -269,6 +274,7 @@ export const PAGE_TEMPLATE_BY_PATH: Readonly<Record<string, PageTemplate>> = {
   '/contentguard/hit-log': 'dashboard',
 
   '/system/menu': 'console',
+  '/tools/sftp': 'console',
   '/system/devtools': 'console',
   '/system/dict': 'console',
   '/system/billing': 'console',

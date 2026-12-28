@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures/adminTestFixture'
 import { STATIC_ROUTE_CASES } from './fixtures/adminRoutes'
 
-test.describe('41 个静态业务路由挂载 smoke', () => {
+test.describe('静态业务路由挂载 smoke', () => {
   for (const routeCase of STATIC_ROUTE_CASES) {
     test(`${routeCase.path} 可挂载且不落入 404`, async ({ page }) => {
       await page.goto(routeCase.path, { waitUntil: 'domcontentloaded' })
