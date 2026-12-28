@@ -43,6 +43,27 @@ class ModelAssetServiceTest {
     }
 
     @Test
+    void deploymentOverrideDoesNotChangeWindowForOtherDeploymentsUsingTheSameAsset() {
+        AiModelAssetMapper mapper = mock(AiModelAssetMapper.class);
+        AiModelAsset shared = asset(5L, TenantContext.DEFAULT);
+        shared.setContextWindow(8192);
+        shared.setMaxOutputTokens(2048);
+        when(mapper.selectOne(any())).thenReturn(shared);
+        ModelAssetService service = new ModelAssetService(mapper);
+        AiModelConfig first = new AiModelConfig();
+        first.setAssetId(5L);
+        AiModelConfig second = new AiModelConfig();
+        second.setAssetId(5L);
+
+        first.applyTokenLimits(shared, 32768, 4096);
+
+        assertEquals(32768, service.findDeclaredContextWindow(first));
+        assertEquals(4096, first.effectiveMaxOutputTokens(shared));
+        assertEquals(8192, service.findDeclaredContextWindow(second));
+        assertEquals(2048, second.effectiveMaxOutputTokens(shared));
+    }
+
+    @Test
     void singleTenantMode_shouldPreserveLegacyUnscopedAssetOptions() {
         AiModelAssetMapper mapper = mock(AiModelAssetMapper.class);
         when(mapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());

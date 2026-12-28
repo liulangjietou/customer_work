@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/migration 的全部迁移后逐表导出，
 --           自增当前值已抹除。
--- 对应版本：Flyway V117
+-- 对应版本：Flyway V118
 -- 真源：customer-admin-server/src/main/resources/db/migration/
 --       改结构一律新增迁移，改本文件不会生效。
 -- 内容：全部表结构 + 迁移写入的系统种子数据（菜单权限树、角色、默认租户、admin 账号等）。
@@ -1105,6 +1105,8 @@ CREATE TABLE `ai_model_config` (
   `deleted` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除：0正常 / 1删除',
   `tenant_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'default' COMMENT '租户ID（多租户行级隔离）',
   `asset_id` bigint DEFAULT NULL COMMENT '模型目录资产ID',
+  `context_window_override` int DEFAULT NULL COMMENT '部署上下文窗口，空值沿用资产',
+  `max_output_tokens_override` int DEFAULT NULL COMMENT '部署最大输出 Token，空值沿用资产',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_model_deployment_tenant_code` (`tenant_id`,`deployment_code`,`deleted`),
   KEY `idx_ai_model_config_tenant` (`tenant_id`),

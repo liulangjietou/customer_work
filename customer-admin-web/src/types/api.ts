@@ -756,6 +756,7 @@ export interface ModelVO {
 }
 
 export interface ModelSaveRequest {
+  updateTokenLimits?: boolean
   assetId?: number | null
   assetCode?: string | null
   assetName?: string | null
@@ -793,6 +794,8 @@ export interface ModelTestResult {
 }
 
 export interface ModelAssetOption {
+  contextWindow: number | null
+  maxOutputTokens: number | null
   id: number
   assetCode: string
   assetName: string

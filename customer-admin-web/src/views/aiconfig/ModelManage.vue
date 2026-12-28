@@ -81,7 +81,7 @@ const {
   page: pageModels,
   formRef,
   create: createModel,
-  update: updateModel,
+  update: (id, value) => updateModel(id, { ...value, updateTokenLimits: tokenLimitsChanged(value) }),
   initQuery: () => ({ pageNum: 1, pageSize: 10, keyword: '' }),
   initForm: () => ({
     assetId: null,
@@ -155,6 +155,14 @@ const {
     return true
   },
 })
+
+function tokenLimitsChanged(value: ModelSaveRequest): boolean {
+  const row = editingRow.value
+  if (!row || assetMode.value !== 'existing') return false
+  const initial = value.assetId === row.assetId ? row : assets.value.find(item => item.id === value.assetId)
+  return (value.contextWindow ?? null) !== (initial?.contextWindow ?? null)
+    || (value.maxOutputTokens ?? null) !== (initial?.maxOutputTokens ?? null)
+}
 
 const statisticsAvailable = computed(
   () => !loading.value && (!loadError.value || list.value.length > 0),
@@ -258,6 +266,11 @@ function handleAssetSelected(assetId: number | null | undefined) {
   if (!asset) return
   form.model = asset.modelKey
   form.vendor = asset.vendor
+  if (editingRow.value) {
+    const initial = asset.id === editingRow.value.assetId ? editingRow.value : asset
+    form.contextWindow = initial.contextWindow
+    form.maxOutputTokens = initial.maxOutputTokens
+  }
 }
 
 async function loadAssets() {
@@ -295,7 +308,7 @@ async function handleSubmitModel() {
       dialogMode.value === 'edit' &&
       id &&
       row?.status === 1 &&
-      form.status === 0
+      (form.status === 0 || tokenLimitsChanged(form))
     ) {
       const impact = await getModelImpact(id, 'DISABLE')
       if (!current()) return
@@ -607,23 +620,26 @@ onMounted(async () => {
               />
             </el-select>
           </el-form-item>
-          <div v-else class="form-grid">
-            <el-form-item label="资产名称" prop="assetName"
-              ><el-input v-model="form.assetName!" placeholder="如 GPT-4o Mini"
-            /></el-form-item>
-            <el-form-item label="资产编码"
-              ><el-input v-model="form.assetCode!" placeholder="留空自动生成"
-            /></el-form-item>
-            <el-form-item label="厂商"
-              ><el-input v-model="form.vendor!" placeholder="如 OPENAI / ALIBABA"
-            /></el-form-item>
-            <el-form-item label="家族 / 版本"
-              ><el-input v-model="form.family!" placeholder="如 GPT-4o / 2026-08"
-            /></el-form-item>
+          <div v-if="assetMode === 'new' || dialogMode === 'edit'" class="form-grid">
+            <template v-if="assetMode === 'new'">
+              <el-form-item label="资产名称" prop="assetName"
+                ><el-input v-model="form.assetName!" placeholder="如 GPT-4o Mini"
+              /></el-form-item>
+              <el-form-item label="资产编码"
+                ><el-input v-model="form.assetCode!" placeholder="留空自动生成"
+              /></el-form-item>
+              <el-form-item label="厂商"
+                ><el-input v-model="form.vendor!" placeholder="如 OPENAI / ALIBABA"
+              /></el-form-item>
+              <el-form-item label="家族 / 版本"
+                ><el-input v-model="form.family!" placeholder="如 GPT-4o / 2026-08"
+              /></el-form-item>
+            </template>
             <el-form-item label="上下文窗口"
               ><el-input-number
                 v-model="form.contextWindow!"
                 :min="1"
+                :precision="0"
                 controls-position="right"
                 style="width: 100%"
             /></el-form-item>
@@ -631,10 +647,14 @@ onMounted(async () => {
               ><el-input-number
                 v-model="form.maxOutputTokens!"
                 :min="1"
+                :precision="0"
                 controls-position="right"
                 style="width: 100%"
             /></el-form-item>
-            <el-form-item label="能力声明" class="full-row">
+            <small v-if="assetMode === 'existing'" class="full-row limits-help">
+              仅对当前部署生效，留空沿用资产默认值。修改后部署将转为草稿，需重新认证才能启用。
+            </small>
+            <el-form-item v-else label="能力声明" class="full-row">
               <el-checkbox v-model="form.supportsStream">流式</el-checkbox>
               <el-checkbox v-model="form.supportsTool">工具调用</el-checkbox>
               <el-checkbox v-model="form.supportsJsonSchema">JSON Schema</el-checkbox>
@@ -909,6 +929,7 @@ onMounted(async () => {
 .form-section-title strong {
   color: var(--ink);
 }
+.limits-help,
 .form-section-title small {
   margin-top: 3px;
   color: var(--muted);

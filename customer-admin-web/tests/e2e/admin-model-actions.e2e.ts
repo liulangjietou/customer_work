@@ -32,7 +32,12 @@ async function setup(page: Page, granted = permissions) {
       return
     }
     if (path.endsWith('/asset-options')) {
-      await route.fulfill({ json: ok([{ id: 21, assetName: '验收资产', assetCode: 'acceptance-asset' }]) })
+      await route.fulfill({ json: ok([
+        { id: 21, assetName: '验收资产', assetCode: 'acceptance-asset', vendor: 'CUSTOM',
+          modelKey: 'acceptance-model', contextWindow: 8192, maxOutputTokens: 2048 },
+        { id: 22, assetName: '另一资产', assetCode: 'another-asset', vendor: 'CUSTOM',
+          modelKey: 'another-model', contextWindow: 16384, maxOutputTokens: null },
+      ]) })
       return
     }
     if (path === '/api/aiconfig/model') {
@@ -88,6 +93,50 @@ async function governance(page: Page, name = 'A') {
   await expect(drawer(page).getByRole('heading', { name: `验收部署 ${name}`, exact: true })).toBeVisible()
 }
 
+test('编辑已有资产的部署可回显并修改上下文窗口和最大输出 Token', async ({ page }, testInfo) => {
+  const writes = await setup(page)
+  const edit = row(page, 'B').getByRole('button', { name: '编辑', exact: true })
+  await page.route('**/api/aiconfig/model?*', async route => {
+    const saved = writes[0]?.data as { contextWindow: number; maxOutputTokens: number }
+    const list = models.map(item => item.id === 12 ? { ...item, ...saved } : item)
+    await route.fulfill({ json: ok({ list, total: list.length, pageNum: 1, pageSize: 10 }) })
+  })
+  await edit.click()
+  const window = form(page).getByRole('spinbutton', { name: '上下文窗口' })
+  const output = form(page).getByRole('spinbutton', { name: '最大输出 Token' })
+  await expect(window).toHaveValue('8192')
+  await expect(output).toHaveValue('2048')
+  await form(page).screenshot({ path: testInfo.outputPath('model-edit-limits.png'), animations: 'disabled' })
+  await window.fill('32768')
+  await output.fill('4096')
+  await form(page).getByRole('button', { name: '保存部署', exact: true }).click()
+  await expect(form(page)).not.toBeVisible()
+  expect(writes).toMatchObject([{
+    path: '/api/aiconfig/model/12', method: 'PUT',
+    data: { assetId: 21, contextWindow: 32768, maxOutputTokens: 4096, updateTokenLimits: true },
+  }])
+  await edit.click()
+  await expect(window).toHaveValue('32768')
+  await expect(output).toHaveValue('4096')
+  await form(page).getByRole('button', { name: '取消', exact: true }).click()
+  await row(page).getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(window).toHaveValue('8192')
+  await expect(output).toHaveValue('2048')
+})
+
+test('编辑时切换资产会重置窗口和输出限制，不带入前一个资产的数值', async ({ page }) => {
+  const writes = await setup(page)
+  await row(page, 'B').getByRole('button', { name: '编辑', exact: true }).click()
+  await form(page).getByRole('spinbutton', { name: '最大输出 Token' }).fill('4096')
+  await form(page).getByRole('combobox', { name: '模型资产' }).click()
+  await page.getByRole('option', { name: /另一资产/ }).click()
+  await expect(form(page).getByRole('spinbutton', { name: '上下文窗口' })).toHaveValue('16384')
+  await expect(form(page).getByRole('spinbutton', { name: '最大输出 Token' })).toHaveValue('')
+  await form(page).getByRole('button', { name: '保存部署', exact: true }).click()
+  await expect(form(page)).not.toBeVisible()
+  expect(writes).toMatchObject([{ data: { assetId: 22, updateTokenLimits: false } }])
+})
+
 test('编辑在用部署只换凭据时保持启用，重新打开不会回填凭据', async ({ page }) => {
   const writes = await setup(page)
   const edit = row(page).getByRole('button', { name: '编辑', exact: true })
@@ -101,6 +150,7 @@ test('编辑在用部署只换凭据时保持启用，重新打开不会回填�
     path: '/api/aiconfig/model/11', method: 'PUT',
     data: expect.objectContaining({
       apiKey: 'new-credential', status: 1, lifecycleStatus: 'ACTIVE', model: 'acceptance-model',
+      updateTokenLimits: false,
     }),
   }])
   await edit.click()

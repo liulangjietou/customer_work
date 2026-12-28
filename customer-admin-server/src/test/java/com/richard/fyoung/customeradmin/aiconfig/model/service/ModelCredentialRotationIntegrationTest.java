@@ -2,11 +2,13 @@ package com.richard.fyoung.customeradmin.aiconfig.model.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.richard.fyoung.customeradmin.aiconfig.channel.publish.CustomerWorkConfigPublisher;
 import com.richard.fyoung.customeradmin.aiconfig.model.dto.ModelAgentReference;
 import com.richard.fyoung.customeradmin.aiconfig.model.dto.ModelImpactItemVO;
 import com.richard.fyoung.customeradmin.aiconfig.model.dto.ModelSaveRequest;
 import com.richard.fyoung.customeradmin.aiconfig.model.dto.ModelTestResult;
+import com.richard.fyoung.customeradmin.aiconfig.model.entity.AiModelAsset;
 import com.richard.fyoung.customeradmin.aiconfig.model.entity.AiModelConfig;
 import com.richard.fyoung.customeradmin.aiconfig.model.mapper.AiModelConfigMapper;
 import com.richard.fyoung.customeradmin.aiconfig.model.mapper.ModelImpactMapper;
@@ -55,6 +57,7 @@ class ModelCredentialRotationIntegrationTest {
     private SecretRefService secrets;
     private AiModelConfigMapper models;
     private ModelConfigService service;
+    private ModelAssetService assets;
     private CustomerWorkConfigPublisher publisher;
     private Long refId;
     private ModelHealthService health;
@@ -68,6 +71,7 @@ class ModelCredentialRotationIntegrationTest {
         jdbc.execute("""
             CREATE TABLE ai_model_config (
               id BIGINT PRIMARY KEY, tenant_id VARCHAR, asset_id BIGINT, model_name VARCHAR, deployment_code VARCHAR,
+              context_window_override INT, max_output_tokens_override INT,
               provider VARCHAR, protocol_adapter VARCHAR, api_key VARCHAR, secret_ref_id BIGINT, base_url VARCHAR,
               region VARCHAR, environment VARCHAR, endpoint_revision INT, lifecycle_status VARCHAR,
               certification_required INT, model VARCHAR, is_default INT, status INT, test_status INT, test_time DATETIME,
@@ -130,7 +134,13 @@ class ModelCredentialRotationIntegrationTest {
         when(health.verifyCredential(any(), eq("rejected")))
             .thenThrow(new BizException(ResultCode.MODEL_TEST_FAILED));
         publisher = mock(CustomerWorkConfigPublisher.class);
-        service = new ModelConfigService(models, references, mock(ModelAssetService.class), secrets, health,
+        assets = mock(ModelAssetService.class);
+        AiModelAsset asset = new AiModelAsset();
+        asset.setId(3L);
+        asset.setContextWindow(8192);
+        asset.setMaxOutputTokens(2048);
+        when(assets.requireVisible(3L, "default", false)).thenReturn(asset);
+        service = new ModelConfigService(models, references, assets, secrets, health,
             new ModelImpactService(impacts), mock(ModelCertificationService.class), mock(AgentInstanceCache.class),
             publisher, tenant, mock(CrossTenantAuthority.class), new ModelEndpointPolicy(List::of,
                 host -> new InetAddress[] {InetAddress.getByName("8.8.8.8")}),
@@ -140,6 +150,73 @@ class ModelCredentialRotationIntegrationTest {
     @AfterEach
     void closeDatabase() {
         jdbc.execute("SHUTDOWN");
+    }
+
+    @Test
+    void editLimitsShouldPersistForThisDeploymentAndClearBackToAssetDefaults() throws Exception {
+        item.setBlocking(false);
+        service.update(3L, limitRequest(32768, 4096));
+
+        assertEquals(32768, service.get(3L).getContextWindow());
+        assertEquals(4096, service.get(3L).getMaxOutputTokens());
+        assertEquals(3L, models.selectById(3L).getAssetId());
+        assertEquals(2, models.selectById(3L).getEndpointRevision());
+        assertEquals("DRAFT", models.selectById(3L).getLifecycleStatus());
+        assertEquals(0, models.selectById(3L).getStatus());
+        assertEquals(1, models.selectById(3L).getCertificationRequired());
+
+        // 旧请求没有更新额度的意图，不能抹掉已保存的值。
+        service.update(3L, new ModelSaveRequest("demo", "openai", "",
+            "https://example.test/v1", "same-model", true, 0));
+        assertEquals(32768, service.get(3L).getContextWindow());
+        assertEquals(2, models.selectById(3L).getEndpointRevision());
+
+        service.update(3L, limitRequest(null, 4096));
+        assertEquals(8192, service.get(3L).getContextWindow());
+        assertEquals(4096, service.get(3L).getMaxOutputTokens());
+        service.update(3L, limitRequest(null, null));
+        assertEquals(2048, service.get(3L).getMaxOutputTokens());
+    }
+
+    @Test
+    void referencedDeploymentShouldRejectLimitChangesButAllowUnchangedValues() throws Exception {
+        service.update(3L, limitRequest(8192, 2048));
+        assertCurrent(1, "previous");
+        BizException error = assertThrows(BizException.class, () -> service.update(3L, limitRequest(32768, 4096)));
+        assertEquals(ResultCode.RESOURCE_IN_USE, error.getResultCode());
+        assertEquals(8192, service.get(3L).getContextWindow());
+        assertEquals(2048, service.get(3L).getMaxOutputTokens());
+        assertCurrent(1, "previous");
+    }
+
+    @Test
+    void changingAssetShouldDiscardBothOverridesEvenWhenModelKeyIsUnchanged() throws Exception {
+        item.setBlocking(false);
+        service.update(3L, limitRequest(32768, 4096));
+        AiModelAsset replacement = new AiModelAsset();
+        replacement.setId(4L);
+        replacement.setContextWindow(16384);
+        when(assets.requireVisible(4L, "default", false)).thenReturn(replacement);
+        ModelSaveRequest switchAsset = new ObjectMapper().readValue("""
+            {"assetId":4, "modelName":"demo", "provider":"openai", "baseUrl":"https://example.test/v1",
+             "model":"same-model"}
+            """, ModelSaveRequest.class);
+        when(assets.resolveOrCreate("default", "default", switchAsset, false)).thenReturn(replacement);
+
+        service.update(3L, switchAsset);
+
+        var saved = service.get(3L);
+        assertEquals(4L, saved.getAssetId());
+        assertEquals(16384, saved.getContextWindow());
+        assertNull(saved.getMaxOutputTokens());
+        assertEquals(3, saved.getEndpointRevision());
+    }
+
+    private ModelSaveRequest limitRequest(Integer window, Integer output) throws Exception {
+        return new ObjectMapper().readValue("""
+            {"assetId":3, "modelName":"demo", "provider":"openai", "baseUrl":"https://example.test/v1",
+             "model":"same-model", "updateTokenLimits":true, "contextWindow":%s, "maxOutputTokens":%s}
+            """.formatted(window, output), ModelSaveRequest.class);
     }
 
     @Test

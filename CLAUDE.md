@@ -928,7 +928,7 @@ mvn -gs scripts/settings-central-direct.xml -s scripts/settings-central-direct.x
   结果**所有 OpenAI 兼容第三方部署的窗口检查恒为失败**，与运营在资产里登记多大窗口无关。
   三个既有单测全用 `StubModel` 直接返回非零值，一个都没照出来——又一次「注了 mock 就照不出真实链路」。
   现在两侧收口：① 建模一律走 `AdminModelFactory.buildModelWithWindow` 或
-  `buildModel(..., deploymentId)`（后者自己从 `ai_model_asset.context_window` 解析注入），
+  `buildModel(..., deploymentId)`（后者优先读部署的 `context_window_override`，为空时沿用 `ai_model_asset.context_window`），
   **不要让调用方各自记得传窗口**——建模路径有主备模型/路由候选/知识库/认证探测四条，逐个要求「记得传」
   必然漏，漏了还不报错；② 认证窗口判定改成「先声明后实测」，实测真发一次填充请求读
   `usage.inputTokens` 作证据。`AdminModelFactoryTest` 里那条
