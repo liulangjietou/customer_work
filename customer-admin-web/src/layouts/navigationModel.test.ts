@@ -100,8 +100,9 @@ function fixtureTree(): MenuNode[] {
 describe('buildNavigationSections', () => {
   it('分组计数显示可进入的页面数量，不把目录当作一个页面', () => {
     const sections = buildNavigationSections(fixtureTree())
-    // 首页、工具箱、两张 SQL 报表和未来入口；工作台目录自身不可进入。
-    expect(sections.find((section) => section.key === 'overview')?.itemCount).toBe(5)
+    // 首页、工具箱、两张 SQL 报表。未来入口独立展示。
+    expect(sections.find((section) => section.key === 'overview')?.itemCount).toBe(4)
+    expect(sections.find((section) => section.key === 'menu:999')?.itemCount).toBe(1)
   })
 
   it('按稳定权限码分组、提升动态智能体，同时不改写后端原树', () => {
@@ -115,6 +116,7 @@ describe('buildNavigationSections', () => {
       'agents',
       'build',
       'operate',
+      'menu:999',
       'settings',
     ])
     const agents = sections.find((section) => section.key === 'agents')!
@@ -130,13 +132,68 @@ describe('buildNavigationSections', () => {
     expect(tree[2].children).toHaveLength(1)
   })
 
-  it('未知一级菜单进入总览兜底且不丢失，空权限分区不占导航位', () => {
+  it('自定义一级页面独立直达，空权限分区不占导航位', () => {
     const sections = buildNavigationSections(fixtureTree())
     expect(
       sections.find((section) => section.key === 'overview')?.menuNodes.map((item) => item.name),
-    ).toEqual(['首页', '我的工作台', '未来能力'])
+    ).toEqual(['首页', '我的工作台'])
+    expect(sections.find((section) => section.key === 'menu:999')).toMatchObject({
+      label: '未来能力',
+      directPath: '/future/overview',
+    })
     expect(sections.some((section) => section.key === 'operate')).toBe(true)
     expect(sections.some((section) => section.key === 'govern')).toBe(false)
+  })
+
+  it('自定义目录跟随后端顺序，按菜单 ID 区分同名分组，保留图标和完整报表路径', () => {
+    const report = node({ id: 123, name: '资金对账', path: '/sql/query?defineKey=repayment' })
+    const first = node({
+      id: 501,
+      name: '业务数据监控',
+      permCode: 'business-data-monitor',
+      icon: 'DataAnalysis',
+      path: '/ops/monitor',
+      children: [report],
+      sort: 1,
+    })
+    const second = node({
+      id: 400,
+      name: first.name,
+      permCode: 'finance',
+      icon: '/finance.png',
+      iconType: 'image',
+      children: [node({ id: 124, name: '库存报表', path: '/sql/query?defineKey=inventory' })],
+      sort: 2,
+    })
+    const sections = buildNavigationSections([first, second])
+    expect(sections.map((section) => section.key)).toEqual(['overview', 'menu:501', 'menu:400'])
+    expect(sections[1]).toMatchObject({ label: first.name, icon: 'DataAnalysis', itemCount: 1 })
+    expect(sections[2].iconUrl).toBe('/finance.png')
+    expect(resolveNavigationSectionKey(sections, report.path!, '/sql/query')).toBe('menu:501')
+    expect(resolveNavigationSectionKey(sections, second.children[0].path!, '/sql/query')).toBe('menu:400')
+    const commands = buildNavigationCommands(sections)
+    expect(searchNavigationCommands(commands, '业务数据监控 对账')).toMatchObject([
+      { sectionKey: 'menu:501', title: report.name, path: report.path },
+    ])
+  })
+
+  it('菜单刷新后沿用同一 ID 的选中键，空目录和已撤权的子菜单不再出现', () => {
+    const root = node({
+      id: 500,
+      name: '自定义',
+      permCode: 'custom',
+      path: '',
+      children: [node({ id: 501, name: '成员', path: '/system/user' })],
+    })
+    const renamed = { ...root, name: '新名称', permCode: 'renamed' }
+    expect(buildNavigationSections([renamed])[1]).toMatchObject({
+      key: buildNavigationSections([root])[1].key,
+      label: '新名称',
+      icon: 'Folder',
+    })
+    const after = buildNavigationSections([{ ...root, children: [] }])
+    expect(after.map((section) => section.key)).toEqual(['overview'])
+    expect(buildNavigationCommands(after).map((command) => command.path)).toEqual(['/home'])
   })
 
   it('没有启用中的智能体时保留 workspace 空态入口', () => {

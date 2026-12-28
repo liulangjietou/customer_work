@@ -2,12 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { InputInstance } from 'element-plus'
+import * as icons from '@element-plus/icons-vue'
 import { useMenuStore } from '@/store/menu'
 import MenuTree from './MenuTree.vue'
 import {
   buildNavigationSections,
   filterNavigationNodes,
   resolveNavigationSectionKey,
+  type NavigationSection,
   type NavigationSectionKey,
 } from './navigationModel'
 
@@ -40,9 +42,16 @@ let overlayTrigger: HTMLElement | null = null
 const activePath = computed(() => (route.path === '/sql/query' ? route.fullPath : route.path))
 const isNavigationCompact = computed(() => menuStore.collapsed || compactViewport.value)
 const isDesktopCollapsed = computed(() => menuStore.collapsed && !compactViewport.value)
+const currentSection = computed(
+  () =>
+    navigationSections.value.find((section) => section.key === selectedSectionKey.value) ??
+    navigationSections.value[0],
+)
 // 手动收起只隐藏分组内容，保留当前选中项和页面。
 const expandedSectionKey = computed(() =>
-  sectionCollapsed.value || (isNavigationCompact.value && !overlayOpen.value)
+  sectionCollapsed.value ||
+  currentSection.value?.directPath ||
+  (isNavigationCompact.value && !overlayOpen.value)
     ? null
     : selectedSectionKey.value,
 )
@@ -56,11 +65,6 @@ const asideWidth = computed(() =>
       ? 'var(--cw-nav-rail-width)'
       : 'var(--cw-shell-expanded-width)',
 )
-const currentSection = computed(
-  () =>
-    navigationSections.value.find((section) => section.key === selectedSectionKey.value) ??
-    navigationSections.value[0],
-)
 const filteredContextNodes = computed(() =>
   currentSection.value
     ? filterNavigationNodes(currentSection.value.menuNodes, contextQuery.value).flatMap((node) =>
@@ -68,6 +72,11 @@ const filteredContextNodes = computed(() =>
       )
     : [],
 )
+
+// 后台传入的名称只在图标库中解析，避免 Vue 将未知名称当成 HTML 标签。
+function railIcon(name: string) {
+  return icons[name as keyof typeof icons] ?? icons.Folder
+}
 
 function syncSectionFromRoute() {
   const key = resolveNavigationSectionKey(navigationSections.value, route.fullPath, route.path)
@@ -135,7 +144,15 @@ watch(
   { immediate: true },
 )
 
-function toggleSection(key: NavigationSectionKey, event: MouseEvent) {
+function toggleSection(section: NavigationSection, event: MouseEvent) {
+  const { key, directPath } = section
+  if (directPath) {
+    selectedSectionKey.value = key
+    if (overlayOpen.value) closeOverlay('main')
+    void router.push(directPath)
+    return
+  }
+
   if (expandedSectionKey.value === key) {
     // 桌面图标栏的浮层只显示子菜单，移动端抽屉还要保留一级分组。
     if (isDesktopCollapsed.value) {
@@ -265,14 +282,17 @@ defineExpose({ toggleFromHeader })
               :title="section.label"
               :aria-label="section.label"
               :aria-current="selectedSectionKey === section.key ? 'true' : undefined"
-              aria-controls="lifecycle-context-menu"
-              :aria-expanded="expandedSectionKey === section.key"
-              @click="toggleSection(section.key, $event)"
+              :aria-controls="section.directPath ? undefined : 'lifecycle-context-menu'"
+              :aria-expanded="section.directPath ? undefined : expandedSectionKey === section.key"
+              @click="toggleSection(section, $event)"
             >
-              <el-icon class="rail-icon"><component :is="section.icon" /></el-icon>
+              <img v-if="section.iconUrl" class="rail-icon" :src="section.iconUrl" alt="" />
+              <el-icon v-else class="rail-icon"><component :is="railIcon(section.icon)" /></el-icon>
               <span class="rail-label">{{ section.label }}</span>
-              <span class="rail-count" aria-hidden="true">{{ section.itemCount }}</span>
-              <el-icon class="rail-chevron" aria-hidden="true"><ArrowDown /></el-icon>
+              <template v-if="!section.directPath">
+                <span class="rail-count" aria-hidden="true">{{ section.itemCount }}</span>
+                <el-icon class="rail-chevron" aria-hidden="true"><ArrowDown /></el-icon>
+              </template>
             </button>
 
             <section
@@ -406,6 +426,8 @@ defineExpose({ toggleFromHeader })
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .navigation-group {
   flex: 0 0 auto;
@@ -415,6 +437,7 @@ defineExpose({ toggleFromHeader })
 }
 .navigation-group.is-open {
   flex: 1;
+  min-height: 150px;
 }
 .rail-item {
   display: flex;
@@ -437,6 +460,17 @@ defineExpose({ toggleFromHeader })
 .rail-icon {
   font-size: 17px;
   flex: 0 0 auto;
+}
+img.rail-icon {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+.rail-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .rail-count {
   margin-left: auto;
@@ -525,7 +559,7 @@ defineExpose({ toggleFromHeader })
 }
 .workspace-history-slot {
   flex: 1;
-  min-height: 0;
+  min-height: min(160px, 30%);
   display: flex;
   flex-direction: column;
   margin: 0 12px;
