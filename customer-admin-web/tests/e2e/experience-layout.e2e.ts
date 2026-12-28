@@ -1,5 +1,57 @@
 import { expect, test } from './fixtures/adminTestFixture'
 
+test('重复点击构建箭头可收起和展开子菜单，当前页面不变', async ({ page }) => {
+  await page.goto('/aiconfig/mcp')
+  const navigation = page.getByRole('navigation', { name: '智能体生命周期导航' })
+  const build = navigation.getByRole('button', { name: '构建', exact: true })
+  const arrow = build.locator('.rail-chevron')
+  const search = navigation.getByPlaceholder('查找构建能力')
+  await expect(search).toBeVisible()
+
+  await arrow.click()
+  await expect(build).toHaveAttribute('aria-expanded', 'false')
+  await expect(navigation.locator('.context-pane')).toBeHidden()
+  await expect(page).toHaveURL(/\/aiconfig\/mcp$/)
+
+  await arrow.click()
+  await expect(build).toHaveAttribute('aria-expanded', 'true')
+  await expect(search).toBeVisible()
+  await expect(page).toHaveURL(/\/aiconfig\/mcp$/)
+})
+
+test('桌面图标栏重复点击关闭浮层，移动端收起分组时保留导航抽屉', async ({ page }) => {
+  await page.goto('/aiconfig/mcp')
+  const build = page.getByRole('button', { name: '构建', exact: true })
+  const search = page.getByPlaceholder('查找构建能力')
+  await page.getByRole('button', { name: '收起导航栏' }).click()
+  await build.click()
+  await expect(search).toBeVisible()
+  await build.click()
+  await expect(page.locator('.navigation-backdrop')).toBeHidden()
+  await expect(search).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '打开导航菜单' }).click()
+  await expect(search).toBeVisible()
+  await build.click()
+  await expect(search).toBeHidden()
+  await expect(page.getByRole('dialog', { name: '页面导航' })).toBeVisible()
+  await build.click()
+  await expect(search).toBeVisible()
+})
+
+test('用键盘收放智能体分组时，工作区历史同步隐藏和恢复', async ({ page }) => {
+  await page.goto('/workspace/java-assistant')
+  const agents = page.getByRole('button', { name: '智能体', exact: true })
+  const history = page.locator('#workspace-history-slot .history-sidebar')
+  await expect(history).toBeVisible()
+  await agents.press('Enter')
+  await expect(history).toBeHidden()
+  await expect(history).toHaveCount(1)
+  await agents.press('Space')
+  await expect(history).toBeVisible()
+})
+
 test('导航分组内滚动，六个分组保持可见且内容紧接当前分组', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/aiconfig/mcp')

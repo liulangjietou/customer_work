@@ -22,6 +22,7 @@ const menuStore = useMenuStore()
 const COMPACT_VIEWPORT_QUERY = '(max-width: 1023px)'
 const navigationSections = computed(() => buildNavigationSections(menuStore.tree))
 const selectedSectionKey = ref<NavigationSectionKey>('overview')
+const sectionCollapsed = ref(false)
 const contextQuery = ref('')
 // 首帧就按真实视口计算，避免窄屏先渲染完整侧栏、挂载后再突然收起。
 const compactViewport = ref(
@@ -39,6 +40,15 @@ let overlayTrigger: HTMLElement | null = null
 const activePath = computed(() => (route.path === '/sql/query' ? route.fullPath : route.path))
 const isNavigationCompact = computed(() => menuStore.collapsed || compactViewport.value)
 const isDesktopCollapsed = computed(() => menuStore.collapsed && !compactViewport.value)
+// 手动收起只隐藏分组内容，保留当前选中项和页面。
+const expandedSectionKey = computed(() =>
+  sectionCollapsed.value || (isNavigationCompact.value && !overlayOpen.value)
+    ? null
+    : selectedSectionKey.value,
+)
+const showWorkspaceHistory = computed(
+  () => expandedSectionKey.value === 'agents' && route.name === 'Workspace',
+)
 const asideWidth = computed(() =>
   compactViewport.value
     ? '0px'
@@ -80,6 +90,7 @@ function openOverlay(trigger: HTMLElement | null) {
   if (!overlayOpen.value) {
     overlayTrigger = trigger
   }
+  sectionCollapsed.value = false
   overlayOpen.value = true
   focusContextSearch()
 }
@@ -100,6 +111,7 @@ watch(
   () => route.fullPath,
   () => {
     syncSectionFromRoute()
+    sectionCollapsed.value = false
     contextQuery.value = ''
     if (overlayOpen.value) {
       closeOverlay('main')
@@ -123,8 +135,19 @@ watch(
   { immediate: true },
 )
 
-function selectSection(key: NavigationSectionKey, event: MouseEvent) {
+function toggleSection(key: NavigationSectionKey, event: MouseEvent) {
+  if (expandedSectionKey.value === key) {
+    // 桌面图标栏的浮层只显示子菜单，移动端抽屉还要保留一级分组。
+    if (isDesktopCollapsed.value) {
+      closeOverlay()
+    } else {
+      sectionCollapsed.value = true
+    }
+    return
+  }
+
   selectedSectionKey.value = key
+  sectionCollapsed.value = false
   contextQuery.value = ''
   if (isNavigationCompact.value) {
     openOverlay(event.currentTarget instanceof HTMLElement ? event.currentTarget : null)
@@ -208,7 +231,7 @@ defineExpose({ toggleFromHeader })
       id="lifecycle-navigation-shell"
       ref="navigationShell"
       class="navigation-shell"
-      :class="{ 'has-history': selectedSectionKey === 'agents' && route.name === 'Workspace' }"
+      :class="{ 'has-history': showWorkspaceHistory }"
       :role="compactViewport && overlayOpen ? 'dialog' : undefined"
       :aria-modal="compactViewport && overlayOpen ? 'true' : undefined"
       :aria-label="compactViewport && overlayOpen ? '页面导航' : undefined"
@@ -233,10 +256,7 @@ defineExpose({ toggleFromHeader })
             v-for="section in navigationSections"
             :key="section.key"
             class="navigation-group"
-            :class="{
-              'is-open':
-                selectedSectionKey === section.key && (!isNavigationCompact || overlayOpen),
-            }"
+            :class="{ 'is-open': expandedSectionKey === section.key }"
           >
             <button
               type="button"
@@ -246,10 +266,8 @@ defineExpose({ toggleFromHeader })
               :aria-label="section.label"
               :aria-current="selectedSectionKey === section.key ? 'true' : undefined"
               aria-controls="lifecycle-context-menu"
-              :aria-expanded="
-                selectedSectionKey === section.key && (!isNavigationCompact || overlayOpen)
-              "
-              @click="selectSection(section.key, $event)"
+              :aria-expanded="expandedSectionKey === section.key"
+              @click="toggleSection(section.key, $event)"
             >
               <el-icon class="rail-icon"><component :is="section.icon" /></el-icon>
               <span class="rail-label">{{ section.label }}</span>
@@ -258,7 +276,7 @@ defineExpose({ toggleFromHeader })
             </button>
 
             <section
-              v-if="selectedSectionKey === section.key && (!isNavigationCompact || overlayOpen)"
+              v-if="expandedSectionKey === section.key"
               id="lifecycle-context-menu"
               class="context-pane"
               :class="{ 'is-overlay': isDesktopCollapsed }"
@@ -306,11 +324,7 @@ defineExpose({ toggleFromHeader })
       <!-- 历史目标始终保留：切换导航分组只改变可见性，不销毁工作区 Teleport 的目标。 -->
       <div
         id="workspace-history-slot"
-        v-show="
-          selectedSectionKey === 'agents' &&
-          route.name === 'Workspace' &&
-          (!isNavigationCompact || overlayOpen)
-        "
+        v-show="showWorkspaceHistory"
         class="workspace-history-slot"
       />
     </div>
@@ -441,7 +455,7 @@ defineExpose({ toggleFromHeader })
 .rail-item.is-active {
   color: var(--cw-cobalt);
 }
-.rail-item.is-active .rail-chevron {
+.rail-item[aria-expanded="true"] .rail-chevron {
   transform: rotate(180deg);
 }
 .context-pane {
