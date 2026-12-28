@@ -159,7 +159,7 @@ class ModelConfigServiceTest {
         existing.setStatus(0);
         when(mapper.selectById(1L)).thenReturn(existing);
         ModelSaveRequest request = new ModelSaveRequest(
-            10L, null, null, null, null, null, null, null, null,
+            10L, null, null, null, null, null, null, null, null, false,
             null, null, null, null, "gpt-4o", null, "openai", "", null,
             "https://api.openai.com/v1", null, null, "gpt-4o-mini", true, 1, "ACTIVE");
 

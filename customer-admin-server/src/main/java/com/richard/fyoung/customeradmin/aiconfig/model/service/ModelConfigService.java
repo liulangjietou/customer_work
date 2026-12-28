@@ -239,14 +239,24 @@ public class ModelConfigService {
             || original.getAssetId() == null && (!replaceKey || endpointChanged);
         AiModelConfig next = copyDeployment(original);
         fillFromRequest(next, request, normalizedBaseUrl);
+        if (assetChanged) {
+            next.setContextWindowOverride(null);
+            next.setMaxOutputTokensOverride(null);
+        }
+        if (request.updateTokenLimits() && request.assetId() != null) {
+            AiModelAsset asset = modelAssetService.requireVisible(request.assetId(), currentReadTenant(),
+                tenantProperties.isEnabled());
+            next.applyTokenLimits(asset, request.contextWindow(), request.maxOutputTokens());
+        }
+        boolean limitsChanged = !Objects.equals(original.getContextWindowOverride(), next.getContextWindowOverride())
+            || !Objects.equals(original.getMaxOutputTokensOverride(), next.getMaxOutputTokensOverride());
         if (request.isDefault() == null) {
             next.setIsDefault(original.getIsDefault());
         }
         next.setLifecycleStatus(lifecycle(request.lifecycleStatus(), original.getLifecycleStatus()));
-        if (endpointChanged) {
+        // 切换资产也可能改变窗口声明，必须让旧认证随修订号失效。
+        if (endpointChanged || limitsChanged || assetChanged) {
             next.setEndpointRevision(original.getEndpointRevision() == null ? 1 : original.getEndpointRevision() + 1);
-        }
-        if (endpointChanged || assetChanged) {
             next.setCertificationRequired(1);
             next.setLifecycleStatus(ModelDeploymentLifecycle.DRAFT.name());
             next.setStatus(0);
@@ -313,7 +323,7 @@ public class ModelConfigService {
                 next.setTestTime(locked.getTestTime());
                 next.setTestStatus(locked.getTestStatus());
             }
-            if (modelConfigMapper.updateById(next) != 1) {
+            if (updateDeployment(locked, next) != 1) {
                 throw new BizException(ResultCode.CONFIG_EDIT_CONFLICT);
             }
             if (verified != null && verified.certification() != null) {
@@ -326,6 +336,20 @@ public class ModelConfigService {
             propagateModelChange(next);
             return secret == null ? null : secret.metadata();
         });
+    }
+
+    /** 显式清除被移除的覆盖值。不能把实体列设为全局写空，健康探测也会用稀疏实体更新本表。 */
+    private int updateDeployment(AiModelConfig locked, AiModelConfig next) {
+        boolean clearWindow = locked.getContextWindowOverride() != null && next.getContextWindowOverride() == null;
+        boolean clearOutput = locked.getMaxOutputTokensOverride() != null && next.getMaxOutputTokensOverride() == null;
+        if (!clearWindow && !clearOutput) {
+            return modelConfigMapper.updateById(next);
+        }
+        return modelConfigMapper.update(next, new LambdaUpdateWrapper<AiModelConfig>()
+            .eq(AiModelConfig::getId, locked.getId())
+            .eq(AiModelConfig::getTenantId, locked.getTenantId())
+            .set(clearWindow, AiModelConfig::getContextWindowOverride, null)
+            .set(clearOutput, AiModelConfig::getMaxOutputTokensOverride, null));
     }
 
     private VerifiedCredential verifyRotation(AiModelConfig original, AiModelConfig next,
@@ -488,6 +512,8 @@ public class ModelConfigService {
         ModelVO vo = new ModelVO();
         vo.setId(model.getId());
         vo.setAssetId(model.getAssetId());
+        vo.setContextWindow(model.effectiveContextWindow(asset));
+        vo.setMaxOutputTokens(model.effectiveMaxOutputTokens(asset));
         if (asset != null) {
             vo.setAssetCode(asset.getAssetCode());
             vo.setAssetName(asset.getAssetName());
@@ -495,8 +521,6 @@ public class ModelConfigService {
             vo.setFamily(asset.getFamily());
             vo.setAssetVersion(asset.getAssetVersion());
             vo.setModality(asset.getModality());
-            vo.setContextWindow(asset.getContextWindow());
-            vo.setMaxOutputTokens(asset.getMaxOutputTokens());
             vo.setSupportsStream(Integer.valueOf(1).equals(asset.getSupportsStream()));
             vo.setSupportsTool(Integer.valueOf(1).equals(asset.getSupportsTool()));
             vo.setSupportsJsonSchema(Integer.valueOf(1).equals(asset.getSupportsJsonSchema()));

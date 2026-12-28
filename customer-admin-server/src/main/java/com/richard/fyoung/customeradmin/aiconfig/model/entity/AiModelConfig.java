@@ -35,6 +35,9 @@ public class AiModelConfig {
 
     /** 模型目录资产 ID；旧 Agent 仍引用本部署的 {@link #id}。 */
     private Long assetId;
+    /** 部署独立声明的限制。空值继承资产，避免改动其他部署共用的模型目录。 */
+    private Integer contextWindowOverride;
+    private Integer maxOutputTokensOverride;
     private String modelName;
     /** 租户内稳定部署编码。 */
     private String deploymentCode;
@@ -73,11 +76,36 @@ public class AiModelConfig {
     @TableLogic
     private Integer deleted;
 
+    /** 展示、运行时和认证共用同一窗口。旧资产中的非正数表示未知。 */
+    public Integer effectiveContextWindow(AiModelAsset asset) {
+        if (contextWindowOverride != null) {
+            return contextWindowOverride;
+        }
+        Integer window = asset == null ? null : asset.getContextWindow();
+        return window != null && window > 0 ? window : null;
+    }
+
+    /** 未设部署上限时沿用模型资产的能力声明。 */
+    public Integer effectiveMaxOutputTokens(AiModelAsset asset) {
+        if (maxOutputTokensOverride != null) {
+            return maxOutputTokensOverride;
+        }
+        return asset == null ? null : asset.getMaxOutputTokens();
+    }
+
+    /** 与资产默认值相同时保留继承关系。 */
+    public void applyTokenLimits(AiModelAsset asset, Integer window, Integer output) {
+        contextWindowOverride = Objects.equals(window, asset.getContextWindow()) ? null : window;
+        maxOutputTokensOverride = Objects.equals(output, asset.getMaxOutputTokens()) ? null : output;
+    }
+
     /** 比对验证所依据的配置，忽略并发健康探测写入的测试结果和更新时间。 */
     public boolean sameConfigurationAs(AiModelConfig other) {
         return Objects.equals(id, other.id) && Objects.equals(tenantId, other.tenantId)
             && Objects.equals(secretRefId, other.secretRefId) && Objects.equals(apiKey, other.apiKey)
             && Objects.equals(endpointRevision, other.endpointRevision) && Objects.equals(assetId, other.assetId)
+            && Objects.equals(contextWindowOverride, other.contextWindowOverride)
+            && Objects.equals(maxOutputTokensOverride, other.maxOutputTokensOverride)
             && Objects.equals(provider, other.provider) && Objects.equals(protocolAdapter, other.protocolAdapter)
             && Objects.equals(baseUrl, other.baseUrl) && Objects.equals(model, other.model)
             && Objects.equals(region, other.region) && Objects.equals(environment, other.environment)

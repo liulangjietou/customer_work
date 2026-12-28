@@ -30,7 +30,8 @@ class TenantTablePolicyContractTest {
         ".*(pass|secret|token|cipher|credential|api_?key|private_key|access_key|salt|headers|cookie|auth).*");
     /** 名称像凭据但只是计数、版本、引用编号、状态或页面选择器的列。 */
     private static final Pattern NOT_CREDENTIAL = Pattern.compile(
-        "\\w*_tokens|token_limit|token_prefix|secret_ref_id|\\w*secret_version|passed|passed_checks|pass_rate"
+        "\\w*_tokens|max_output_tokens_override|token_limit|token_prefix"
+            + "|secret_ref_id|\\w*secret_version|passed|passed_checks|pass_rate"
             + "|password_selector|auth_status|auth_epoch|subject_authenticated");
     /** 框架自建，不在迁移与快照里。 */
     private static final Set<String> FRAMEWORK_TABLES = Set.of("agentscope_sessions", "flyway_schema_history");

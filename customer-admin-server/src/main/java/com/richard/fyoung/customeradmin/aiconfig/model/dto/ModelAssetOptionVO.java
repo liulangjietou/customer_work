@@ -8,5 +8,7 @@ public record ModelAssetOptionVO(Long id,
                                  String modelKey,
                                  String family,
                                  String assetVersion,
+                                 Integer contextWindow,
+                                 Integer maxOutputTokens,
                                  String lifecycleStatus) {
 }

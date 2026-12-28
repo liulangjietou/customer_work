@@ -158,7 +158,24 @@ class AgentScopeModelCertificationProbeTest {
         assertEquals(1_000_000, result.verifiedContextTokens());
     }
 
-    /** 资产声明才是窗口的权威来源；没登记就没有可校验的依据，此时才该判失败。 */
+    @Test
+    void deploymentWindowShouldOverrideAssetForBothModelAndCertification() {
+        when(modelFactory.testConnectivity(anyString(), anyString(), anyString(), anyString()))
+            .thenReturn(successfulConnectivity());
+        when(modelFactory.buildModelWithWindow(anyString(), anyString(), anyString(), anyString(), any()))
+            .thenReturn(capableModel(0));
+        AiModelConfig model = deployment();
+        model.setContextWindowOverride(4096);
+
+        var result = probe.probe(model, asset(32000), SECRET_VALUE, request(8192));
+
+        verify(modelFactory).buildModelWithWindow(
+            "anthropic", "https://model.example/v1", SECRET_VALUE, "model-v1", 4096);
+        assertEquals(ModelCertificationCheckStatus.FAILED.name(), check(result, "CONTEXT_WINDOW").status());
+        assertEquals(4096, result.verifiedContextTokens());
+    }
+
+    /** 部署与资产都没登记窗口时没有可校验的依据。 */
     @Test
     void assetWithoutDeclaredWindow_shouldFailWithoutSpendingProbeRequest() {
         when(modelFactory.testConnectivity(anyString(), anyString(), anyString(), anyString()))

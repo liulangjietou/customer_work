@@ -58,7 +58,7 @@ public class AdminModelFactory {
 
     /**
      * 生产装配构造。{@code modelConfigAccess} 与 {@code modelAssetService} 用于按部署 ID 解析
-     * 资产登记的上下文窗口——见 {@link #resolveDeclaredContextWindow}。
+     * 部署生效的上下文窗口——见 {@link #resolveDeclaredContextWindow}。
      */
     @Autowired
     public AdminModelFactory(ModelEndpointPolicy endpointPolicy, ModelPriceService modelPriceService,
@@ -167,7 +167,7 @@ public class AdminModelFactory {
     }
 
     /**
-     * 按部署建模：在计费归因之外，同时把该部署对应资产登记的上下文窗口注入运行时。
+     * 按部署建模：在计费归因之外，同时把该部署生效的上下文窗口注入运行时。
      *
      * <p>窗口在这里解析而不是让调用方各传各的——建模路径不止一条（主备模型、路由策略候选、
      * 知识库、认证探测），逐个要求「记得传窗口」必然漏，漏了还不报错，只表现为运行时能力上报为 0。</p>
@@ -190,7 +190,7 @@ public class AdminModelFactory {
     }
 
     /**
-     * 按部署 ID 解析资产登记的上下文窗口；依赖未装配、部署不可见或资产未登记窗口时返回 {@code null}，
+     * 按部署 ID 解析上下文窗口，优先用部署值，再用资产值。依赖未装配、部署不可见或两者均未登记时返回 {@code null}，
      * 由调用方回落框架推断。窗口只是能力元信息，解析不到不该阻断建模。
      */
     public Integer resolveDeclaredContextWindow(Long deploymentId) {

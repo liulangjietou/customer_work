@@ -45,7 +45,7 @@ public class AgentScopeModelCertificationProbe implements ModelCertificationProb
 
     /**
      * 上下文窗口实测的填充上限。门槛可能声明到百万级，真按那个量填充既慢又费；
-     * 超过上限的部分退回资产声明，并在证据摘要里写明实测只覆盖到哪。
+     * 超过上限的部分退回部署声明，并在证据摘要里写明实测只覆盖到哪。
      */
     private static final int MAX_PROBE_CONTEXT_TOKENS = 32_768;
 
@@ -88,11 +88,11 @@ public class AgentScopeModelCertificationProbe implements ModelCertificationProb
             return new ProbeResult(checks, p95, null);
         }
 
+        Integer window = deployment.effectiveContextWindow(asset);
         Model model;
         try {
-            // 资产登记窗口是这个部署窗口能力的权威声明，建模时就注入，别让框架去猜模型名
             model = modelFactory.buildModelWithWindow(protocol(deployment), deployment.getBaseUrl(),
-                secretValue, deployment.getModel(), declaredContext(asset));
+                secretValue, deployment.getModel(), window);
         } catch (Exception e) {
             addUnavailableCapabilityChecks(checks, request);
             checks.add(failed("CONTEXT_WINDOW", "上下文窗口", null,
@@ -103,7 +103,7 @@ public class AgentScopeModelCertificationProbe implements ModelCertificationProb
         checks.add(probeStreaming(model, request.streamingRequired()));
         checks.add(probeToolCall(model, request.toolCallRequired()));
         checks.add(probeStructuredOutput(model, request.structuredOutputRequired()));
-        ContextWindowEvidence context = probeContextWindow(model, asset, request.requiredContextTokens());
+        ContextWindowEvidence context = probeContextWindow(model, window, request.requiredContextTokens());
         checks.add(context.check());
         return new ProbeResult(checks, p95, context.verifiedTokens());
     }
@@ -115,20 +115,19 @@ public class AgentScopeModelCertificationProbe implements ModelCertificationProb
      * 表里只有各厂商官方模型名，第三方模型（glm / deepseek / 自建网关）一律查不到返回 0，
      * 而 0 被当成「窗口为零」会让这类部署永远认证不过。</p>
      *
-     * <p>判定顺序是先声明后实测：资产没登记窗口、或登记值本身低于门槛时直接判失败，
+     * <p>判定顺序是先声明后实测：未声明窗口、或登记值本身低于门槛时直接判失败，
      * 省掉一次注定无意义的大请求。</p>
      */
-    private ContextWindowEvidence probeContextWindow(Model model, AiModelAsset asset, int required) {
+    private ContextWindowEvidence probeContextWindow(Model model, Integer declaredValue, int required) {
         String threshold = "≥ " + required;
-        Integer declaredValue = declaredContext(asset);
         if (declaredValue == null) {
             return new ContextWindowEvidence(failed("CONTEXT_WINDOW", "上下文窗口", null, threshold,
-                "模型资产未登记上下文窗口，无据可验"), null);
+                "模型部署未登记上下文窗口，无据可验"), null);
         }
         int declared = declaredValue;
         if (declared < required) {
             return new ContextWindowEvidence(failed("CONTEXT_WINDOW", "上下文窗口",
-                String.valueOf(declared), threshold, "资产登记的上下文窗口低于门槛"), declared);
+                String.valueOf(declared), threshold, "部署声明的上下文窗口低于门槛"), declared);
         }
 
         int target = Math.min(required, MAX_PROBE_CONTEXT_TOKENS);
@@ -152,7 +151,7 @@ public class AgentScopeModelCertificationProbe implements ModelCertificationProb
         }
         String message = required > MAX_PROBE_CONTEXT_TOKENS
             ? "实测接受 " + evidence + " token 输入（实测上限 " + MAX_PROBE_CONTEXT_TOKENS
-                + "），超出部分依据资产登记的 " + declared
+                + "），超出部分依据部署声明的 " + declared
             : "实测接受 " + evidence + " token 输入，满足窗口门槛";
         return new ContextWindowEvidence(
             passed("CONTEXT_WINDOW", "上下文窗口", measuredValue, threshold, message), declared);
@@ -207,13 +206,6 @@ public class AgentScopeModelCertificationProbe implements ModelCertificationProb
             text.append("seg").append(index++).append(' ');
         }
         return text.toString();
-    }
-
-    private Integer declaredContext(AiModelAsset asset) {
-        if (asset == null || asset.getContextWindow() == null || asset.getContextWindow() <= 0) {
-            return null;
-        }
-        return asset.getContextWindow();
     }
 
     /** 检查项与落库的窗口结论；后者取通过校验的声明窗口，实测证据在检查项的实测值里。 */

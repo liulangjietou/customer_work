@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.aiconfig.model.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 
 import java.time.LocalDateTime;
 
@@ -20,8 +21,10 @@ public record ModelSaveRequest(
     String family,
     String assetVersion,
     String modality,
-    Integer contextWindow,
-    Integer maxOutputTokens,
+    @Positive(message = "上下文窗口必须大于 0") Integer contextWindow,
+    @Positive(message = "最大输出 Token 必须大于 0") Integer maxOutputTokens,
+    // 只有明确编辑额度时才处理空值。旧客户端、激活和凭据轮换不会误清除部署设置。
+    boolean updateTokenLimits,
     Boolean supportsStream,
     Boolean supportsTool,
     Boolean supportsJsonSchema,
@@ -42,7 +45,7 @@ public record ModelSaveRequest(
     /** 兼容旧调用方和存量单测的七参数构造。 */
     public ModelSaveRequest(String modelName, String provider, String apiKey, String baseUrl,
                             String model, Boolean isDefault, Integer status) {
-        this(null, null, null, null, null, null, null, null, null,
+        this(null, null, null, null, null, null, null, null, null, false,
             null, null, null, null, modelName, null, provider, apiKey, null,
             baseUrl, null, null, model, isDefault, status, null);
     }
