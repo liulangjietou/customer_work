@@ -2,6 +2,11 @@ import { request, requestBlob } from './request'
 
 export type Permission = 'READ' | 'EDIT' | 'UPLOAD' | 'DOWNLOAD' | 'DELETE' | 'MANAGE'
 export type DateMode = 'MODIFIED' | 'FILENAME' | 'DIRECTORY'
+export interface Allowlist {
+  enabled: boolean
+  hosts: string[]
+  revision: number
+}
 export interface Grant {
   type: 'USER' | 'ROLE'
   subjectId: number
@@ -120,6 +125,8 @@ function send<T>(url: string, data?: unknown, method = 'post', signal?: AbortSig
 }
 
 export const sftp = {
+  allowlist: () => get<Allowlist>('/allowlist'),
+  saveAllowlist: (data: Allowlist) => send<Allowlist>('/allowlist', data, 'put'),
   connections: () => get<Connection[]>('/connections'),
   subjects: () => get<{ users: Subject[]; roles: Subject[] }>('/subjects'),
   saveConnection: (data: Draft, id?: number) =>

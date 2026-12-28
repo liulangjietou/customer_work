@@ -1272,6 +1272,7 @@ mvn -gs scripts/settings-central-direct.xml -s scripts/settings-central-direct.x
   ② **内部工具分开判断控制面权限与公开部署下架**。SQL 客户端、HTTP 工具的两个判断都要保留。
   SFTP 允许在同租户内共享已配置连接，配置服务器还需控制面身份和 `sftp-admin:create`。
   V119 起，公开部署隐藏整组 SFTP 菜单，`InternalToolGuardInterceptor` 拦截对应接口。
+  V120 增加全平台 SFTP 内网白名单，默认关闭。由同一控制面权限管理，每次建链从 `tool_sftp_allowlist` 读取，禁止用缓存延迟配置生效。
   ③ **`InternalToolGuardInterceptor` 必须排在 Sa-Token 之前**（`HIGHEST_PRECEDENCE`）：
   `/api/workbench/agent/**` 是免登接口（ScriptCat 回调走 X-Workbench-Token），排在登录校验
   之后就永远轮不到它——那恰恰是对外实例上最该堵的一条；

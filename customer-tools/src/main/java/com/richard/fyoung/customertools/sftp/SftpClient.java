@@ -7,15 +7,24 @@ import com.jcraft.jsch.Session;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** 每次调用单独建链，认证材料和信任的服务器指纹不在用户之间共享。 */
 public final class SftpClient {
-    private final Set<String> allowedHosts;
+    private final Supplier<SftpAllowlist> allowlist;
     private final DirectoryCache cache = new DirectoryCache();
 
+    /** 兼容原有调用方：传入固定集合时始终对内网启用白名单。 */
     public SftpClient(Set<String> allowedHosts) {
-        this.allowedHosts = Set.copyOf(allowedHosts);
+        SftpAllowlist fixed = new SftpAllowlist(true, allowedHosts);
+        this.allowlist = () -> fixed;
+    }
+
+    /** 由集成方提供当前策略，每次握手前重新获取，既有连接不受修改影响。 */
+    public SftpClient(Supplier<SftpAllowlist> allowlist) {
+        this.allowlist = Objects.requireNonNull(allowlist);
     }
 
     /** 获取候选指纹，仅完成密钥交换，不提供用户名、密码或私钥给服务端。 */
@@ -81,7 +90,11 @@ public final class SftpClient {
 
     private Session prepare(JSch jsch, PinnedHostKeys keys, String username, String host, int port)
             throws JSchException {
-        Session session = jsch.getSession(username, SftpTarget.resolve(host, allowedHosts), port);
+        SftpAllowlist current = allowlist.get();
+        if (current == null) {
+            throw new SftpFailure("未能获取 SFTP 白名单策略，请稍后重试");
+        }
+        Session session = jsch.getSession(username, SftpTarget.resolve(host, current), port);
         session.setHostKeyRepository(keys);
         session.setConfig("StrictHostKeyChecking", "yes");
         session.setConfig("MaxAuthTries", "1");

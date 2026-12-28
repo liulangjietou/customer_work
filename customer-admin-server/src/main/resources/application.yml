@@ -78,9 +78,6 @@ sa-token:
 
 # AES 加密密钥：AES-256 需 32 字节明文密钥（不入库不硬编码，本地开发用固定测试值，生产由运维走 Secret 管理下发）
 admin:
-  sftp:
-    # 仅由部署者放行内网目标，多个域名或 IP 用逗号分隔，不支持通配符。
-    allowed-hosts: ${ADMIN_SFTP_ALLOWED_HOSTS:}
   billing:
     aggregation:
       enabled: ${ADMIN_BILLING_AGGREGATION_ENABLED:false}

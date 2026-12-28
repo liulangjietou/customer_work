@@ -7,6 +7,7 @@ import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { download, singleDownload } from './downloads'
 import { folderDownloads, useQueue, type Job } from './transfers'
 import { can, pathName } from './files'
+import AllowlistDialog from './AllowlistDialog.vue'
 import ConnectionDialog from './ConnectionDialog.vue'
 import ConnectionRail from './ConnectionRail.vue'
 import FileAction from './FileAction.vue'
@@ -44,6 +45,8 @@ const rail = ref(!small())
 const split = ref(false)
 const expanded = ref(false)
 const creating = ref(false)
+const managingHosts = ref(false)
+const allowlist = ref<InstanceType<typeof AllowlistDialog>>()
 const refresh = ref(0)
 const error = ref('')
 const connections = ref<Connection[]>([])
@@ -194,7 +197,8 @@ async function action(tab: Tab, name: string, entries: Entry[]) {
   }
 }
 
-const inProgress = () => !!(viewer.value?.dirty || viewer.value?.saving || scanning.value || queue.pending)
+const inProgress = () =>
+  !!(allowlist.value?.pending || viewer.value?.dirty || viewer.value?.saving || scanning.value || queue.pending)
 function beforeUnload(event: BeforeUnloadEvent) {
   if (inProgress()) {
     event.preventDefault()
@@ -216,6 +220,7 @@ onScopeDispose(() => {
     <div class="top">
       <el-button text icon="Menu" @click="rail = !rail">服务器</el-button>
       <el-button v-if="canCreate" text type="primary" icon="Plus" @click="creating = true">新建连接</el-button>
+      <el-button v-if="canCreate" text icon="Lock" @click="managingHosts = true">内网白名单</el-button>
       <div class="tabs">
         <div
           v-for="tab in tabs"
@@ -268,6 +273,7 @@ onScopeDispose(() => {
         :locations="locations"
         :current="current?.connection.id"
         :can-create="canCreate"
+        @allowlist="managingHosts = true"
         @reload="reload"
         @navigate="(where) => open(where)"
         @remove="(id) => bookmark(undefined, id)"
@@ -321,10 +327,12 @@ onScopeDispose(() => {
       </div>
     </div>
     <QueueBar :queue="queue" />
+    <AllowlistDialog v-if="canCreate && managingHosts" ref="allowlist" @close="managingHosts = false" />
     <ConnectionDialog
       v-if="creating"
       :groups="[...new Set(connections.map((c) => c.groupName).filter(Boolean))]"
       :can-create="canCreate"
+      @allowlist="managingHosts = true"
       @close="creating = false"
       @saved="
         (id) => {

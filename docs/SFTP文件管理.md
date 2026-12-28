@@ -5,10 +5,20 @@
 ## 部署与权限
 
 1. 使用 JDK 17 执行 `mvn -pl customer-admin-server -am package`，部署更新后的 Admin 服务和 `customer-admin-web`。Maven 会同时构建 `customer-tools`，无需另开进程、端口或客服端接口。
-2. 开发环境通过 Flyway 升级。生产在已有 V118 的 `customer_admin` 库执行 [V119](../mysql/02-customer-admin/119-V119__customer_tools_sftp.sql)。只执行一次，包含连接表、版本表、传输任务、授权、收藏与最近访问、审计和菜单种子。
+2. 开发环境通过 Flyway 升级。生产在 `customer_admin` 库按版本顺序执行尚未应用的 [V119 文件管理](../mysql/02-customer-admin/119-V119__customer_tools_sftp.sql) 和 [V120 内网白名单](../mysql/02-customer-admin/120-V120__sftp_allowlist.sql)。已有 V119 的环境只需补 V120。每个脚本只执行一次。
 3. Admin 复用 `ADMIN_AES_SECRET_KEY` 加密数据库里的密码、RSA 私钥和保护密码。请在部署环境设置稳定的专用密钥并妥善备份。更换前须迁移已有密文。历史正文使用 `MINIO_ENDPOINT`、`MINIO_ACCESS_KEY`、`MINIO_SECRET_KEY` 和 `ADMIN_ATTACHMENT_BUCKET`，桶保持私有。禁用自动建桶时预先建好并授予读写和清理权限。
-4. `ADMIN_SFTP_ALLOWED_HOSTS` 配置可连接的内网域名或 IP，多个目标用逗号分隔。留空时只允许公网目标，不填协议、路径、端口或通配符。Admin 所在网络必须能够访问目标。服务端建议使用独立 SFTP 账户、受限目录和最小文件权限。启用 `admin.public-deployment.enabled` 会隐藏工具并拒绝所有 SFTP 请求。
+4. Admin 所在网络必须能够访问目标。服务端建议使用独立 SFTP 账户、受限目录和最小文件权限。启用 `admin.public-deployment.enabled` 会隐藏工具并拒绝所有 SFTP 请求。
 5. 为使用者分配菜单与 `sftp:view`。配置服务器、获取指纹、测试连接还要求控制面身份和 `sftp-admin:create`。配置权和连接共享权限分开管理。共享给同租户用户或角色时勾选查看、编辑、上传、下载、删除或管理，用户和角色授权取并集。管理包括全部操作和再次分享。凭据与连接删除由具备配置权限的所有者管理。
+
+## 内网白名单
+
+**默认关闭，内网主机无需预先登记。** 配置保存在 Admin 库的 `tool_sftp_allowlist` 表，适用于同一平台的所有租户。原环境变量 `ADMIN_SFTP_ALLOWED_HOSTS` 不再读取。升级前已配置该变量且需要沿用限制的环境，请在开放使用前将原名单填入页面并开启校验。
+
+1. 使用具备 `sftp:view` 和 `sftp-admin:create` 权限的控制面管理员账号，进入 **工具中心 → SFTP 文件管理 → 内网白名单**。也可在新建或编辑连接时，点击「域名或 IP」旁的「配置白名单」。关闭设置会回到原表单，已填写的连接信息会保留。
+2. 需要限制访问时打开开关，填写连接使用的域名或 IP，每行一个或用英文逗号分隔。最多 256 个，自动去重。不要填写协议、路径、端口、网段或通配符。域名和数字 IP 分开匹配。开启后留空会拒绝全部内网主机。
+3. 点击保存。各实例下一次获取指纹、测试连接或打开文件连接时读取新配置，无需重启。已建立的传输不会中途断开。关闭后保留现有名单，便于再次启用。若提示其他管理员已修改，先保留本地输入，再重新加载核对。
+
+开关仅控制内网名单匹配。公网连接、账户授权和 SSH 主机指纹核验规则不变。未指定地址、链路本地地址和组播地址始终禁止访问。配置读取失败时停止建链，避免误放行。
 
 ## 连接与日常操作
 
@@ -38,6 +48,7 @@
 
 统一前缀为 `/api/sftp`。普通接口返回 Admin 的 Result，媒体和下载返回二进制流。
 
+- 内网白名单通过 `GET /allowlist` 查看，`PUT /allowlist` 同时保存开关、主机列表及当前修订号。
 - 连接和授权使用 `/connections`、`/connections/{id}/grants`、`/subjects`。测试与指纹使用 `/connections/test` 和 `/connections/fingerprint`。
 - 目录、收藏与审计使用 `/list`、`/action`、`/locations`、`/bookmarks` 和 `/connections/{id}/logs`。
 - 文件使用 `/preview`、`/media`、`/save`、`/versions`、`/restore`。预览、媒体和下载可传 `versionId`。

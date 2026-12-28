@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.sftp.connection;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.richard.fyoung.customeradmin.common.log.OperationLog;
 import com.richard.fyoung.customeradmin.common.result.Result;
 import com.richard.fyoung.customeradmin.sftp.connection.SftpActivity.Locations;
 import com.richard.fyoung.customeradmin.sftp.connection.SftpActivity.Log;
@@ -28,9 +29,25 @@ import static com.richard.fyoung.customeradmin.sftp.connection.SftpConnectionSer
 public class SftpConnectionController {
     static final String VIEW = "sftp:view";
     private final SftpConnectionService service;
+    private final SftpAllowlistService allowlist;
 
     public record Target(String host, int port) {}
     public record Bookmark(long connectionId, String path) {}
+
+    /** 仅控制面管理员可查看整个平台共用的内网白名单。 */
+    @SaCheckPermission({VIEW, CONFIGURE})
+    @GetMapping("/allowlist")
+    public Result<SftpAllowlistService.Settings> allowlist() {
+        return Result.success(allowlist.settings());
+    }
+
+    /** 开关与主机列表一并更新，下一次建链使用最新配置。 */
+    @SaCheckPermission({VIEW, CONFIGURE})
+    @OperationLog(operation = "更新 SFTP 内网白名单", target = "tool_sftp_allowlist")
+    @PutMapping("/allowlist")
+    public Result<SftpAllowlistService.Settings> saveAllowlist(@RequestBody @Valid SftpAllowlistService.Update request) {
+        return Result.success(allowlist.save(request));
+    }
 
     @GetMapping("/connections")
     public Result<List<SftpConnectionView>> list() {

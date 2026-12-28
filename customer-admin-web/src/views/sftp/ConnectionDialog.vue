@@ -6,7 +6,7 @@ import { useAuthSubmissionScope } from '@/composables/useAuthSubmissionScope'
 import { permissions } from './files'
 
 const props = defineProps<{ original?: Connection; duplicate?: boolean; groups: string[]; canCreate: boolean }>()
-const emit = defineEmits<{ close: []; saved: [id?: number] }>()
+const emit = defineEmits<{ close: []; allowlist: []; saved: [id?: number] }>()
 const source = props.original
 const id = props.duplicate ? undefined : source?.id
 const accessOnly = !!id && (!source?.owner || !props.canCreate)
@@ -125,9 +125,13 @@ async function loadKey(event: Event) {
             ></el-form-item>
           </div>
           <div class="pair">
-            <el-form-item label="域名或 IP" required
-              ><el-input v-model.trim="form.host" :disabled="!!id" @input="candidate = form.fingerprint = ''"
-            /></el-form-item>
+            <el-form-item label="域名或 IP" required>
+              <el-input v-model.trim="form.host" :disabled="!!id" @input="candidate = form.fingerprint = ''">
+                <template v-if="canCreate" #append>
+                  <el-button @click="emit('allowlist')">配置白名单</el-button>
+                </template>
+              </el-input>
+            </el-form-item>
             <el-form-item label="端口" required
               ><el-input-number
                 v-model="form.port"

@@ -3,7 +3,6 @@ package com.richard.fyoung.customertools.sftp;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import java.util.Set;
 
 /** 登录和获取主机指纹都只连接已核验的数值 IP，防止连接时再次解析 DNS。 */
 final class SftpTarget {
@@ -25,15 +24,14 @@ final class SftpTarget {
         }
     }
 
-    static String resolve(String host, Set<String> allowedHosts) {
+    static String resolve(String host, SftpAllowlist allowlist) {
         try {
             InetAddress[] addresses = InetAddress.getAllByName(host);
-            boolean trusted = allowedHosts.stream().anyMatch(host::equalsIgnoreCase);
             for (InetAddress address : addresses) {
                 if (address.isAnyLocalAddress() || address.isLinkLocalAddress() || address.isMulticastAddress()) {
                     throw new SftpFailure("禁止连接本地未指定地址、链路本地地址或组播地址");
                 }
-                if (!trusted && restricted(address)) {
+                if (allowlist.enabled() && restricted(address) && !allowlist.contains(host)) {
                     throw new SftpFailure("请先由管理员将该内网服务器加入 SFTP 白名单");
                 }
             }

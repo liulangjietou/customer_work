@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -77,6 +78,42 @@ class SftpClientIntegrationTest {
         }
         assertThat(passwordAttempts.get()).isOne();
         assertThat(config(fingerprint).toString()).doesNotContain(password);
+    }
+
+    @Test
+    void newHandshakesObservePolicyChangesOnTheSameClient() {
+        var disabled = new SftpAllowlist(false, Set.of());
+        var denied = new SftpAllowlist(true, Set.of());
+        var current = new AtomicReference<>(disabled);
+        var dynamic = new SftpClient(current::get);
+        assertThat(dynamic.fingerprint(HOST, server.getPort(), TIMEOUT_MS)).isEqualTo(fingerprint);
+        assertThatThrownBy(() -> dynamic.open(config("SHA256:" + "A".repeat(43))))
+                .isInstanceOf(SftpFailure.class).hasMessageContaining("指纹不匹配");
+        try (SftpSession existing = dynamic.open(config(fingerprint))) {
+            current.set(denied);
+            assertThatThrownBy(() -> dynamic.fingerprint(HOST, server.getPort(), TIMEOUT_MS))
+                    .isInstanceOf(SftpFailure.class).hasMessageContaining("白名单");
+            assertThatThrownBy(() -> dynamic.open(config(fingerprint)))
+                    .isInstanceOf(SftpFailure.class).hasMessageContaining("白名单");
+            assertThatThrownBy(() -> dynamic.open(config(fingerprint), "files"))
+                    .isInstanceOf(SftpFailure.class).hasMessageContaining("白名单");
+            assertThat(existing.stat("/").directory()).isTrue();
+        }
+        assertThat(passwordAttempts.get()).isOne();
+        current.set(new SftpAllowlist(true, Set.of(HOST)));
+        try (SftpSession allowed = dynamic.open(config(fingerprint), "files")) {
+            assertThat(allowed.list("/")).isEmpty();
+        }
+        current.set(denied);
+        assertThatThrownBy(() -> dynamic.open(config(fingerprint), "files")).hasMessageContaining("白名单");
+        current.set(disabled);
+        try (SftpSession reopened = dynamic.open(config(fingerprint), "files")) {
+            assertThat(reopened.stat("/").directory()).isTrue();
+        }
+        assertThat(passwordAttempts.get()).isEqualTo(3);
+        current.set(null);
+        assertThatThrownBy(() -> dynamic.open(config(fingerprint))).isInstanceOf(SftpFailure.class);
+        assertThatThrownBy(() -> new SftpClient(Set.of()).open(config(fingerprint))).hasMessageContaining("白名单");
     }
 
     @Test

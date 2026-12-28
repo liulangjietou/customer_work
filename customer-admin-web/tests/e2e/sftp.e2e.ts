@@ -198,3 +198,25 @@ test('获取主机指纹后必须确认，RSA 私钥仅在测试和保存时提�
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
   expect(probes).toEqual([{ host: 'data.example.test', port: 22 }])
 })
+
+test('编辑连接时主机不可改，仍可打开白名单，关闭后保留待改密码', async ({ page }) => {
+  const reads: string[] = []
+  await page.route('**/api/sftp/subjects', (route) => route.fulfill(ok({ users: [], roles: [] })))
+  await page.route('**/api/sftp/allowlist', (route) => {
+    reads.push(route.request().method())
+    return route.fulfill(ok({ enabled: false, hosts: ['archive.example.test'], revision: 4 }))
+  })
+  await setup(page)
+  await page.getByRole('button', { name: '对账主机 设置' }).click()
+  await page.getByRole('menuitem', { name: '编辑与授权' }).click()
+  const form = page.getByRole('dialog', { name: '编辑连接' })
+  await expect(form.getByLabel('域名或 IP')).toBeDisabled()
+  await form.getByLabel('登录密码').fill('fixture-only')
+  await form.getByRole('button', { name: '配置白名单' }).click()
+  const policy = page.getByRole('dialog', { name: '内网白名单' })
+  await expect(policy.getByRole('textbox')).toHaveValue('archive.example.test')
+  await policy.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await expect(policy).toHaveCount(0)
+  await expect(form.getByLabel('登录密码')).toHaveValue('fixture-only')
+  expect(reads).toEqual(['GET'])
+})

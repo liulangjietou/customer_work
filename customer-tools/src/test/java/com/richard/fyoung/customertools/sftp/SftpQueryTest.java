@@ -62,12 +62,12 @@ class SftpQueryTest {
         }
         assertThat(SftpPaths.path("/账单/")).isEqualTo("/账单");
         for (String address : List.of("127.0.0.1", "10.0.0.1", "::1", "::ffff:127.0.0.1", "fd00::1", "100.64.0.1")) {
-            assertThatThrownBy(() -> SftpTarget.resolve(address, Set.of())).isInstanceOf(SftpFailure.class);
+            assertThatThrownBy(() -> SftpTarget.resolve(address, new SftpAllowlist(true, Set.of()))).isInstanceOf(SftpFailure.class);
         }
         for (String address : List.of("169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1")) {
-            assertThatThrownBy(() -> SftpTarget.resolve(address, Set.of(address))).isInstanceOf(SftpFailure.class);
+            assertThatThrownBy(() -> SftpTarget.resolve(address, new SftpAllowlist(true, Set.of(address)))).isInstanceOf(SftpFailure.class);
         }
-        assertThat(SftpTarget.resolve("10.0.0.1", Set.of("10.0.0.1"))).isEqualTo("10.0.0.1");
+        assertThat(SftpTarget.resolve("10.0.0.1", new SftpAllowlist(true, Set.of("10.0.0.1")))).isEqualTo("10.0.0.1");
     }
 
     private static SftpQuery page(int page) {

@@ -7,7 +7,7 @@ import { can, timestamp } from './files'
 import ConnectionDialog from './ConnectionDialog.vue'
 
 const props = defineProps<{ connections: Connection[]; locations: Locations; current?: number; canCreate: boolean }>()
-const emit = defineEmits<{ reload: [id?: number]; navigate: [address: Address]; remove: [id: number] }>()
+const emit = defineEmits<{ allowlist: []; reload: [id?: number]; navigate: [address: Address]; remove: [id: number] }>()
 const alive = useAuthSubmissionScope()()
 const dialog = ref<{ original?: Connection; duplicate?: boolean }>()
 const logs = ref<LogEntry[]>()
@@ -105,6 +105,7 @@ async function action(cmd: string, item: Connection) {
       v-bind="dialog"
       :groups="[...groups.keys()]"
       :can-create="canCreate"
+      @allowlist="emit('allowlist')"
       @close="dialog = undefined"
       @saved="
         (id) => {

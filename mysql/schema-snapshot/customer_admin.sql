@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/migration 的全部迁移后逐表导出，
 --           自增当前值已抹除。
--- 对应版本：Flyway V119
+-- 对应版本：Flyway V120
 -- 真源：customer-admin-server/src/main/resources/db/migration/
 --       改结构一律新增迁移，改本文件不会生效。
 -- 内容：全部表结构 + 迁移写入的系统种子数据（菜单权限树、角色、默认租户、admin 账号等）。
@@ -2395,6 +2395,21 @@ CREATE TABLE `sys_user_role` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户-角色关联';
 
 -- ----------------------------------------------------------------------------
+-- tool_sftp_allowlist
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_allowlist` (
+  `id` tinyint NOT NULL,
+  `enabled` tinyint NOT NULL DEFAULT '0',
+  `hosts` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '每行一个允许访问的主机名或 IP',
+  `revision` bigint NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
+  `updated_by` bigint DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `chk_sftp_allowlist_enabled` CHECK ((`enabled` in (0,1))),
+  CONSTRAINT `chk_sftp_allowlist_singleton` CHECK ((`id` = 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 内网访问白名单';
+
+-- ----------------------------------------------------------------------------
 -- tool_sftp_connection
 -- ----------------------------------------------------------------------------
 CREATE TABLE `tool_sftp_connection` (
@@ -2887,3 +2902,9 @@ INSERT INTO `sys_user` (`id`, `username`, `password`, `nickname`, `email`, `emai
 -- ----------------------------------------------------------------------------
 INSERT INTO `sys_user_role` (`id`, `user_id`, `role_id`, `tenant_id`) VALUES
   (1, 1, 1, 'default');
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_allowlist · 系统种子数据
+-- ----------------------------------------------------------------------------
+INSERT INTO `tool_sftp_allowlist` (`id`, `enabled`, `hosts`, `revision`, `updated_by`, `updated_at`) VALUES
+  (1, 0, '', 0, NULL, NULL);
