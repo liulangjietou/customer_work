@@ -706,7 +706,7 @@ onMounted(async () => {
             <span>03</span>
             <div>
               <strong>凭据与状态</strong
-              ><small>编辑留空不会读取旧值；独立轮换请进入治理详情。</small>
+              ><small>留空保留原凭据。换凭据时会调用模型验证，通过后才切换。在用部署请保留原模型标识和地址。</small>
             </div>
           </div>
           <div class="form-grid">

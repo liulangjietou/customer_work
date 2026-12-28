@@ -38,14 +38,18 @@ import com.richard.fyoung.customerwork.safety.security.ModelEndpointPolicy;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -74,6 +78,7 @@ public class ModelConfigService {
     private final AdminTenantProperties tenantProperties;
     private final CrossTenantAuthority crossTenantAuthority;
     private final ModelEndpointPolicy endpointPolicy;
+    private final TransactionOperations transactions;
 
     public ModelConfigService(AiModelConfigMapper modelConfigMapper,
                                ModelReferenceAccess modelReferenceAccess,
@@ -86,7 +91,8 @@ public class ModelConfigService {
                                CustomerWorkConfigPublisher runtimeConfigPublisher,
                                AdminTenantProperties tenantProperties,
                                CrossTenantAuthority crossTenantAuthority,
-                               ModelEndpointPolicy endpointPolicy) {
+                               ModelEndpointPolicy endpointPolicy,
+                               TransactionOperations transactions) {
         this.modelConfigMapper = modelConfigMapper;
         this.modelReferenceAccess = modelReferenceAccess;
         this.modelAssetService = modelAssetService;
@@ -99,6 +105,7 @@ public class ModelConfigService {
         this.tenantProperties = tenantProperties;
         this.crossTenantAuthority = crossTenantAuthority;
         this.endpointPolicy = endpointPolicy;
+        this.transactions = transactions;
     }
 
     // ---------------------------------------------------------------------
@@ -218,62 +225,148 @@ public class ModelConfigService {
         }
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void update(Long id, ModelSaveRequest request) {
-        AiModelConfig model = requireWritableModel(id);
+        AiModelConfig original = requireWritableModel(id);
         String normalizedBaseUrl = validateEndpoint(request.baseUrl());
-        boolean baseUrlChanged = !endpointPolicy.sameEndpoint(model.getBaseUrl(), normalizedBaseUrl);
-        boolean hasExistingCredential = model.getSecretRefId() != null || StringUtils.hasText(model.getApiKey());
-        if (baseUrlChanged && hasExistingCredential && !StringUtils.hasText(request.apiKey())) {
+        boolean baseUrlChanged = !endpointPolicy.sameEndpoint(original.getBaseUrl(), normalizedBaseUrl);
+        boolean hasExistingCredential = original.getSecretRefId() != null || StringUtils.hasText(original.getApiKey());
+        boolean replaceKey = StringUtils.hasText(request.apiKey());
+        if (baseUrlChanged && hasExistingCredential && !replaceKey) {
             throw new BizException(ResultCode.PARAM_MISSING, "修改 baseUrl 必须同时重新提交模型凭据");
         }
-        boolean wasActive = isActive(model);
-        boolean endpointChanged = endpointChanged(model, request, normalizedBaseUrl);
-        boolean assetChanged = model.getAssetId() == null
-            || request.assetId() != null && !request.assetId().equals(model.getAssetId());
-        boolean credentialChanged = StringUtils.hasText(request.apiKey());
-        boolean configurationChanged = endpointChanged || assetChanged || credentialChanged;
-        String requestedLifecycle = lifecycle(request.lifecycleStatus(), model.getLifecycleStatus());
-        int requestedStatus = request.status() == null
-            ? (model.getStatus() == null ? 0 : model.getStatus()) : request.status();
-        if (wasActive && (configurationChanged
-            || requestedStatus == 0
-            || !ModelDeploymentLifecycle.ACTIVE.name().equals(requestedLifecycle))) {
-            modelImpactService.requireAllowed(model, impactScope(model), "DISABLE");
+        boolean endpointChanged = endpointChanged(original, request, normalizedBaseUrl);
+        boolean assetChanged = request.assetId() != null && !request.assetId().equals(original.getAssetId())
+            || original.getAssetId() == null && (!replaceKey || endpointChanged);
+        AiModelConfig next = copyDeployment(original);
+        fillFromRequest(next, request, normalizedBaseUrl);
+        if (request.isDefault() == null) {
+            next.setIsDefault(original.getIsDefault());
         }
-        if (request.assetId() != null && !request.assetId().equals(model.getAssetId())) {
-            AiModelAsset asset = modelAssetService.resolveOrCreate(
-                model.getTenantId(), currentReadTenant(), request, tenantProperties.isEnabled());
-            model.setAssetId(asset.getId());
-        } else if (model.getAssetId() == null) {
-            model.setAssetId(modelAssetService.resolveOrCreate(
-                model.getTenantId(), currentReadTenant(), request, tenantProperties.isEnabled()).getId());
-        }
-        fillFromRequest(model, request, normalizedBaseUrl);
-        if (StringUtils.hasText(request.apiKey())) {
-            SecretRefService.SecretWriteResult secret = secretRefService.rotateOrCreate(
-                model, request.apiKey(), request.secretExpiresAt());
-            model.setSecretRefId(secret.refId());
-            model.setApiKey(secret.cipherText());
-        }
+        next.setLifecycleStatus(lifecycle(request.lifecycleStatus(), original.getLifecycleStatus()));
         if (endpointChanged) {
-            model.setEndpointRevision(model.getEndpointRevision() == null ? 1 : model.getEndpointRevision() + 1);
+            next.setEndpointRevision(original.getEndpointRevision() == null ? 1 : original.getEndpointRevision() + 1);
         }
-        if (configurationChanged) {
-            model.setCertificationRequired(1);
-            model.setLifecycleStatus(ModelDeploymentLifecycle.DRAFT.name());
-            model.setStatus(0);
-        } else if (!ModelDeploymentLifecycle.ACTIVE.name().equals(model.getLifecycleStatus())) {
-            model.setStatus(0);
-        } else if (!wasActive && Integer.valueOf(1).equals(model.getStatus())) {
-            modelCertificationService.requireCurrent(model);
+        if (endpointChanged || assetChanged) {
+            next.setCertificationRequired(1);
+            next.setLifecycleStatus(ModelDeploymentLifecycle.DRAFT.name());
+            next.setStatus(0);
+        } else if (!ModelDeploymentLifecycle.ACTIVE.name().equals(next.getLifecycleStatus())) {
+            next.setStatus(0);
         }
-        modelConfigMapper.updateById(model);
 
-        if (Boolean.TRUE.equals(request.isDefault()) && isActive(model)) {
-            clearOtherDefaults(id);
+        SecretRotationRequest rotation = replaceKey
+            ? new SecretRotationRequest(request.apiKey(), request.secretExpiresAt()) : null;
+        saveDeployment(original, next, rotation, assetChanged ? request : null);
+    }
+
+    public SecretMetadataVO rotateCredential(Long id, SecretRotationRequest request) {
+        AiModelConfig model = requireWritableModel(id);
+        return saveDeployment(model, copyDeployment(model), request, null);
+    }
+
+    private AiModelConfig copyDeployment(AiModelConfig original) {
+        AiModelConfig next = new AiModelConfig();
+        BeanUtils.copyProperties(original, next);
+        return next;
+    }
+
+    /** 两个编辑入口共用先验后写流程。外部探测期间不占用数据库事务或行锁。 */
+    private SecretMetadataVO saveDeployment(AiModelConfig original, AiModelConfig next,
+                                             SecretRotationRequest rotation, ModelSaveRequest assetChange) {
+        boolean checkReferences = (isActive(original) && !isActive(next))
+            || (rotation != null && (assetChange != null
+                || !Objects.equals(original.getEndpointRevision(), next.getEndpointRevision())));
+        // 混合编辑先拒绝已被引用的端点变更，避免发送凭据；探测期间引用也可能变化，写入前再核对。
+        if (checkReferences && rotation != null) {
+            modelImpactService.requireAllowed(original, impactScope(original), "DISABLE");
         }
-        propagateModelChange(model);
+        VerifiedCredential verified = rotation == null ? null : verifyRotation(original, next, rotation);
+        return transactions.execute(status -> {
+            AiModelConfig locked = lockUnchanged(original);
+            if (checkReferences) {
+                modelImpactService.requireAllowed(locked, impactScope(locked), "DISABLE");
+            }
+            if (assetChange != null) {
+                AiModelAsset asset = modelAssetService.resolveOrCreate(next.getTenantId(), currentReadTenant(),
+                    assetChange, tenantProperties.isEnabled());
+                next.setAssetId(asset.getId());
+            }
+            if (!isActive(original) && isActive(next)) {
+                modelCertificationService.requireCurrent(original);
+            }
+            SecretRefService.SecretWriteResult secret = null;
+            if (verified != null) {
+                checkExpiration(rotation.expiresAt());
+                if (verified.certification() == null && requiresRotationCertification(next)) {
+                    throw new BizException(ResultCode.CONFIG_EDIT_CONFLICT, "验证期间新增了认证要求，请刷新后重试");
+                }
+                secret = secretRefService.rotateOrCreate(locked, rotation.secretValue(), rotation.expiresAt());
+                // rotateOrCreate 在凭据行锁下生成版本。单独更新过 SecretRef 时部署行可能仍未变化。
+                if (verified.previousVersion() != null && secret.version() != verified.previousVersion() + 1) {
+                    throw new BizException(ResultCode.CONFIG_EDIT_CONFLICT, "凭据版本已更新，请刷新后重试");
+                }
+                next.setSecretRefId(secret.refId());
+                next.setApiKey(secret.cipherText());
+                modelHealthService.recordRotation(next, verified.connectivity());
+            } else {
+                // 探测可能在表单提交期间刚完成，普通编辑不能覆盖其结果。
+                next.setTestTime(locked.getTestTime());
+                next.setTestStatus(locked.getTestStatus());
+            }
+            if (modelConfigMapper.updateById(next) != 1) {
+                throw new BizException(ResultCode.CONFIG_EDIT_CONFLICT);
+            }
+            if (verified != null && verified.certification() != null) {
+                modelCertificationService.recordRotation(verified.certification(), secret);
+            }
+            if (Integer.valueOf(1).equals(next.getIsDefault()) && isActive(next)
+                && (!isActive(original) || !next.getIsDefault().equals(original.getIsDefault()))) {
+                clearOtherDefaults(next.getId());
+            }
+            propagateModelChange(next);
+            return secret == null ? null : secret.metadata();
+        });
+    }
+
+    private VerifiedCredential verifyRotation(AiModelConfig original, AiModelConfig next,
+                                               SecretRotationRequest rotation) {
+        checkExpiration(rotation.expiresAt());
+        boolean certify = requiresRotationCertification(next);
+        SecretMetadataVO previous = secretRefService.metadata(original.getSecretRefId(), original.getTenantId());
+        if (original.getSecretRefId() != null && previous == null) {
+            throw new BizException(ResultCode.RESOURCE_NOT_FOUND, "原凭据引用不存在");
+        }
+        ModelTestResult connectivity = modelHealthService.verifyCredential(next, rotation.secretValue());
+        ModelCertificationService.RotationEvidence certification = certify
+            ? modelCertificationService.verifyRotation(next, rotation.secretValue(), rotation.expiresAt()) : null;
+        return new VerifiedCredential(previous == null ? null : previous.currentVersion(), connectivity, certification);
+    }
+
+    private boolean requiresRotationCertification(AiModelConfig model) {
+        // 撤流确认前，在线实验仍可能依赖已被标为停用的部署。
+        return (isActive(model) && Integer.valueOf(1).equals(model.getCertificationRequired()))
+            || modelImpactService.requiresCertification(model, impactScope(model));
+    }
+
+    private void checkExpiration(LocalDateTime expiresAt) {
+        if (expiresAt != null && !expiresAt.isAfter(LocalDateTime.now())) {
+            throw new BizException(ResultCode.PARAM_INVALID, "新凭据已过期，原凭据未变更");
+        }
+    }
+
+    private AiModelConfig lockUnchanged(AiModelConfig original) {
+        AiModelConfig locked = modelConfigMapper.selectOne(new LambdaQueryWrapper<AiModelConfig>()
+            .eq(AiModelConfig::getId, original.getId())
+            .eq(AiModelConfig::getTenantId, original.getTenantId())
+            .last("FOR UPDATE"));
+        if (locked == null || !locked.sameConfigurationAs(original)) {
+            throw new BizException(ResultCode.CONFIG_EDIT_CONFLICT, "验证期间模型配置已更新，请刷新后重试");
+        }
+        return locked;
+    }
+
+    private record VerifiedCredential(Integer previousVersion, ModelTestResult connectivity,
+                                      ModelCertificationService.RotationEvidence certification) {
     }
 
     /**
@@ -306,31 +399,6 @@ public class ModelConfigService {
     public ModelImpactVO impact(Long id, String action) {
         AiModelConfig model = requireModel(id);
         return modelImpactService.query(model, impactScope(model), normalizeAction(action));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public SecretMetadataVO rotateCredential(Long id, SecretRotationRequest request) {
-        AiModelConfig model = requireWritableModel(id);
-        // 不以部署表的 status 作为唯一依据：撤流未确认时，运行时仍可能持有旧凭据。
-        modelImpactService.requireAllowed(model, impactScope(model), "ROTATE");
-        SecretRefService.SecretWriteResult secret = secretRefService.rotateOrCreate(
-            model, request.secretValue(), request.expiresAt());
-        AiModelConfig update = new AiModelConfig();
-        update.setId(id);
-        update.setSecretRefId(secret.refId());
-        update.setApiKey(secret.cipherText());
-        update.setTestStatus(0);
-        update.setCertificationRequired(1);
-        update.setLifecycleStatus(ModelDeploymentLifecycle.DRAFT.name());
-        update.setStatus(0);
-        modelConfigMapper.updateById(update);
-        model.setSecretRefId(secret.refId());
-        model.setApiKey(secret.cipherText());
-        model.setCertificationRequired(1);
-        model.setLifecycleStatus(ModelDeploymentLifecycle.DRAFT.name());
-        model.setStatus(0);
-        propagateModelChange(model);
-        return secret.metadata();
     }
 
     /**
@@ -505,11 +573,12 @@ public class ModelConfigService {
         String provider = StringUtils.hasText(request.provider()) ? request.provider() : ModelProviders.OPENAI;
         String environment = StringUtils.hasText(request.environment())
             ? request.environment().trim().toUpperCase() : model.getEnvironment();
-        return !java.util.Objects.equals(model.getProvider(), provider)
+        return !Objects.equals(model.getProvider(), provider)
+            || (model.getProtocolAdapter() != null && !model.getProtocolAdapter().equals(provider))
             || !endpointPolicy.sameEndpoint(model.getBaseUrl(), normalizedBaseUrl)
-            || !java.util.Objects.equals(model.getModel(), request.model())
-            || !java.util.Objects.equals(model.getRegion(), request.region())
-            || !java.util.Objects.equals(model.getEnvironment(), environment);
+            || !Objects.equals(model.getModel(), request.model())
+            || !Objects.equals(model.getRegion(), request.region())
+            || !Objects.equals(model.getEnvironment(), environment);
     }
 
     /** 保存前与真实探测共用同一端点策略，安全拦截统一转成稳定业务错误码。 */

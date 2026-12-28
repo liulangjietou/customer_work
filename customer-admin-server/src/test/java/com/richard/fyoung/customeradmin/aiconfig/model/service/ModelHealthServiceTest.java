@@ -12,6 +12,8 @@ import com.richard.fyoung.customeradmin.aiconfig.model.mapper.AiModelConfigMappe
 import com.richard.fyoung.customeradmin.aiconfig.model.runtime.AdminModelFactory;
 import com.richard.fyoung.customeradmin.aiconfig.secret.service.SecretRefService;
 import com.richard.fyoung.customeradmin.common.constant.ConnectivityTestStatus;
+import com.richard.fyoung.customeradmin.common.exception.BizException;
+import com.richard.fyoung.customeradmin.common.result.ResultCode;
 import com.richard.fyoung.customeradmin.tenant.AdminTenantProperties;
 import com.richard.fyoung.customerwork.safety.tenant.TenantContext;
 import com.richard.fyoung.customerwork.safety.security.ModelEndpointPolicy;
@@ -31,6 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -211,6 +215,47 @@ class ModelHealthServiceTest {
             timedOut.errorCategory());
         assertEquals(ModelHealthStatus.HEALTHY.name(),
             queuedProbe.get(2, TimeUnit.SECONDS).healthStatus());
+    }
+
+    @Test
+    void candidateUsesNewKeyAndStoredEndpointWithoutReadingOrPublishingTheOldOne() {
+        when(modelFactory.testConnectivity("openai", "https://example.test/v1", "candidate", "gpt-test"))
+            .thenReturn(new ModelTestResult(ConnectivityTestStatus.SUCCESS, LocalDateTime.now(), null));
+
+        ModelTestResult result = service().verifyCredential(model("default"), "candidate");
+
+        assertEquals(ConnectivityTestStatus.SUCCESS, result.testStatus());
+        verifyNoInteractions(secretRefService, modelConfigMapper, healthStore, healthCoordinator);
+    }
+
+    @Test
+    void rejectedCandidateCannotPoisonHealthOrEchoProviderResponse() {
+        when(modelFactory.testConnectivity("openai", "https://example.test/v1", "candidate", "gpt-test"))
+            .thenReturn(new ModelTestResult(ConnectivityTestStatus.FAILED, LocalDateTime.now(),
+                "HTTP 403: secret=candidate; untrusted body"));
+
+        BizException failure = assertThrows(BizException.class,
+            () -> service().verifyCredential(model("default"), "candidate"));
+
+        assertEquals(ResultCode.MODEL_TEST_FAILED, failure.getResultCode());
+        assertFalse(failure.getMessage().contains("candidate"));
+        assertFalse(failure.getMessage().contains("untrusted"));
+        verifyNoInteractions(secretRefService, modelConfigMapper, healthStore, healthCoordinator);
+    }
+
+    @Test
+    void timedOutCandidateDoesNotWriteAnyHealthData() {
+        monitorProperties.setProbeTimeoutSeconds(1);
+        when(modelFactory.testConnectivity(any(), any(), any(), any())).thenAnswer(invocation -> {
+            new CountDownLatch(1).await(4, TimeUnit.SECONDS);
+            return new ModelTestResult(ConnectivityTestStatus.SUCCESS, LocalDateTime.now(), null);
+        });
+
+        BizException failure = assertThrows(BizException.class,
+            () -> service().verifyCredential(model("default"), "candidate"));
+
+        assertEquals(ResultCode.MODEL_TEST_TIMEOUT, failure.getResultCode());
+        verifyNoInteractions(secretRefService, modelConfigMapper, healthStore, healthCoordinator);
     }
 
     private ModelHealthService service() {

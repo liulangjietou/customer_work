@@ -63,10 +63,10 @@ public class ModelHealthStore {
                 applied = true;
             } else {
                 current = requireLocked(model);
-                applied = applyIfNewer(current, result, occurredAt);
+                applied = applyIfNewer(current, result, occurredAt, source);
             }
         } else {
-            applied = applyIfNewer(current, result, occurredAt);
+            applied = applyIfNewer(current, result, occurredAt, source);
         }
 
         ModelHealthStateMachine.Overlay after = stateMachine.overlay(current, occurredAt);
@@ -172,11 +172,15 @@ public class ModelHealthStore {
     }
 
     private boolean applyIfNewer(AiModelHealthSnapshot current, ModelTestResult result,
-                                 LocalDateTime occurredAt) {
+                                 LocalDateTime occurredAt, ModelProbeSource source) {
         if (current.getLastProbeAt() != null && !occurredAt.isAfter(current.getLastProbeAt())) {
             return false;
         }
-        stateMachine.applyProbe(current, result, occurredAt);
+        if (source == ModelProbeSource.ROTATION) {
+            stateMachine.applyVerifiedRotation(current, result, occurredAt);
+        } else {
+            stateMachine.applyProbe(current, result, occurredAt);
+        }
         update(current);
         return true;
     }

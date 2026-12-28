@@ -32,7 +32,7 @@ export function certificationResultMessage(result: ModelCertification): Certific
   if (result.effectiveStatus === 'NOT_REQUIRED') {
     return {
       type: 'success',
-      text: '上线认证通过；该部署为存量豁免，尚未纳入认证门禁（改配置或轮换凭据后自动纳入）',
+      text: '上线认证通过；该部署为存量豁免，尚未纳入认证门禁（变更端点或资产后自动纳入）',
     }
   }
   if (result.effectiveStatus === 'STALE') {

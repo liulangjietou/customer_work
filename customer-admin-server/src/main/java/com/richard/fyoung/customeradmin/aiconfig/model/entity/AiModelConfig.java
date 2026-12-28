@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 /**
  * AI 模型配置。{@code apiKey} 为 AES/GCM 密文，永不通过接口原样返回给前端
@@ -71,4 +72,18 @@ public class AiModelConfig {
     private LocalDateTime updateTime;
     @TableLogic
     private Integer deleted;
+
+    /** 比对验证所依据的配置，忽略并发健康探测写入的测试结果和更新时间。 */
+    public boolean sameConfigurationAs(AiModelConfig other) {
+        return Objects.equals(id, other.id) && Objects.equals(tenantId, other.tenantId)
+            && Objects.equals(secretRefId, other.secretRefId) && Objects.equals(apiKey, other.apiKey)
+            && Objects.equals(endpointRevision, other.endpointRevision) && Objects.equals(assetId, other.assetId)
+            && Objects.equals(provider, other.provider) && Objects.equals(protocolAdapter, other.protocolAdapter)
+            && Objects.equals(baseUrl, other.baseUrl) && Objects.equals(model, other.model)
+            && Objects.equals(region, other.region) && Objects.equals(environment, other.environment)
+            && Objects.equals(modelName, other.modelName) && Objects.equals(deploymentCode, other.deploymentCode)
+            && Objects.equals(isDefault, other.isDefault) && Objects.equals(status, other.status)
+            && Objects.equals(lifecycleStatus, other.lifecycleStatus)
+            && Objects.equals(certificationRequired, other.certificationRequired);
+    }
 }

@@ -1,4 +1,4 @@
-import { request, type AppRequestConfig } from './request'
+import { LLM_TIMEOUT_MS, request, type AppRequestConfig } from './request'
 import type {
   ModelAssetOption,
   ModelCertification,
@@ -40,7 +40,10 @@ export function createModel(data: ModelSaveRequest) {
 }
 
 export function updateModel(id: number, data: ModelSaveRequest) {
-  return request<void>({ url: `/aiconfig/model/${id}`, method: 'put', data })
+  return request<void>({
+    url: `/aiconfig/model/${id}`, method: 'put', data,
+    ...(data.apiKey?.trim() ? { timeout: LLM_TIMEOUT_MS } : {}),
+  })
 }
 
 export function deleteModel(id: number) {
@@ -93,6 +96,7 @@ export function getModelImpact(id: number, action: 'DELETE' | 'DISABLE' | 'ROTAT
 export function rotateModelCredential(id: number, data: ModelCredentialRotationRequest) {
   return request<SecretMetadataVO>({
     url: `/aiconfig/model/${id}/credential`,
+    timeout: LLM_TIMEOUT_MS,
     method: 'put',
     data,
   })

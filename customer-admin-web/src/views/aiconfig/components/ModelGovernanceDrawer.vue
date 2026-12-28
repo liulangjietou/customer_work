@@ -278,7 +278,7 @@ async function rotateCredential() {
     await rotateModelCredential(id, payload)
     if (!current()) return
     rotation.value = { secretValue: '', expiresAt: null }
-    ElMessage.success('凭据已轮换，旧版本已标记为失效')
+    ElMessage.success('新凭据已验证并切换')
     await loadAll()
     if (current()) emit('refreshed')
   } catch {
@@ -381,7 +381,7 @@ function healthTagType(status: string | null | undefined) {
 
           <div class="rotation-panel">
             <h3>轮换凭据</h3>
-            <p>新值只用于本次请求；成功或关闭抽屉后会立即从表单状态清除。</p>
+            <p>先验证新凭据，通过后再切换。已有引用保持不变，验证失败继续使用原凭据。验证会调用模型，适用上线认证时还会按原门槛复测。</p>
             <el-form label-position="top" :disabled="rotating || !auth.hasPermission('model:edit')">
               <el-form-item label="新凭据">
                 <el-input v-model="rotation.secretValue" type="password" show-password autocomplete="new-password" />
@@ -517,7 +517,9 @@ function healthTagType(status: string | null | undefined) {
             </el-radio-group>
           </div>
           <el-alert
-            :title="impact?.allowed ? '预检通过，可执行该变更' : `存在 ${impact?.blockerCount ?? 0} 个生效引用，变更将被后端阻断`"
+            :title="impact?.allowed
+              ? impact.action === 'ROTATE' ? '引用不阻止轮换，确认时将验证新凭据' : '预检通过，可执行该变更'
+              : `存在 ${impact?.blockerCount ?? 0} 个生效引用，变更将被后端阻断`"
             :type="impact?.allowed ? 'success' : 'error'"
             :closable="false"
             show-icon

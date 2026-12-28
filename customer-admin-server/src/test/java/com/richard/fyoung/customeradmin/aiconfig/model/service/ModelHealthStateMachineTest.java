@@ -88,6 +88,27 @@ class ModelHealthStateMachineTest {
             stateMachine.overlay(snapshot, now.plusMinutes(1)).overrideMode());
     }
 
+    @Test
+    void verifiedRotationClearsOldAuthFailureButRespectsManualOverride() {
+        LocalDateTime now = LocalDateTime.now();
+        AiModelHealthSnapshot snapshot = stateMachine.unknown(model(), now);
+        snapshot.setHealthStatus("UNHEALTHY");
+        snapshot.setAuthStatus("FAILED");
+        snapshot.setConsecutiveFailures(7);
+        snapshot.setCooldownUntil(now.plusMinutes(1));
+        snapshot.setOverrideMode("FORCE_UNHEALTHY");
+        snapshot.setOverrideUntil(now.plusMinutes(5));
+
+        stateMachine.applyVerifiedRotation(snapshot, success(now), now);
+
+        assertEquals("HEALTHY", snapshot.getHealthStatus());
+        assertEquals("PASSED", snapshot.getAuthStatus());
+        assertEquals(0, snapshot.getConsecutiveFailures());
+        assertNull(snapshot.getCooldownUntil());
+        assertFalse(stateMachine.overlay(snapshot, now).routingAvailable());
+        assertTrue(stateMachine.overlay(snapshot, now.plusMinutes(6)).routingAvailable());
+    }
+
     private AiModelConfig model() {
         AiModelConfig model = new AiModelConfig();
         model.setId(11L);

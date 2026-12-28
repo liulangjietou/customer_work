@@ -806,7 +806,7 @@ export interface ModelAssetOption {
 export interface ModelHealthEvent {
   id: number
   eventType: ModelHealthEventType
-  source: 'MANUAL' | 'SCHEDULED' | 'RUNTIME' | 'MIGRATION'
+  source: 'MANUAL' | 'SCHEDULED' | 'RUNTIME' | 'ROTATION' | 'MIGRATION'
   probeKind: string
   previousHealthStatus: ModelHealthStatus | null
   healthStatus: ModelHealthStatus

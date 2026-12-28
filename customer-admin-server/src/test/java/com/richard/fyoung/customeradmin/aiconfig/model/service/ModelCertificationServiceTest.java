@@ -29,6 +29,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ModelCertificationServiceTest {
@@ -163,6 +165,102 @@ class ModelCertificationServiceTest {
         assertEquals(ModelCertificationStatus.PASSED.name(), result.getStatus());
         assertEquals(ModelCertificationStatus.STALE.name(), result.getEffectiveStatus());
         assertTrue(result.getStaleReason().contains("未晋级"));
+    }
+
+    @Test
+    void verifiedRotationRechecksOriginalLimitsBeforeBindingEvidenceToNewVersion() {
+        AiModelCertificationRun prior = previousCertification();
+        when(certificationProbe.probe(eq(model), any(), eq("next-credential"), any()))
+            .thenAnswer(invocation -> {
+                ModelCertificationRequest limits = invocation.getArgument(3);
+                assertEquals(8192, limits.requiredContextTokens());
+                assertEquals(1000L, limits.maxLatencyMs());
+                assertTrue(limits.streamingRequired());
+                assertFalse(limits.toolCallRequired());
+                return new ModelCertificationProbe.ProbeResult(List.of(
+                    check("CONNECTIVITY", "PASSED"), check("STREAMING", "PASSED")), 120L, 32000);
+            });
+        when(modelPriceService.findEffectivePrice(eq("openai"), eq("gpt-test"), any()))
+            .thenReturn(price("2.5", "10"));
+        LocalDateTime expires = LocalDateTime.now().plusHours(2);
+
+        var evidence = service.verifyRotation(model, "next-credential", expires);
+        verifyNoInteractions(certificationStore);
+        service.recordRotation(evidence, new SecretRefService.SecretWriteResult(20L, 5, "cipher", null));
+
+        assertEquals(5, evidence.run().getSecretVersion());
+        assertEquals(expires, evidence.run().getValidUntil());
+        assertEquals(4, prior.getSecretVersion());
+        assertFalse(evidence.run().getChecksJson().contains("next-credential"));
+    }
+
+    @Test
+    void failingCertificationOfNewKeyDoesNotSupersedeWorkingSnapshot() {
+        previousCertification();
+        when(certificationProbe.probe(eq(model), any(), eq("rejected"), any()))
+            .thenReturn(new ModelCertificationProbe.ProbeResult(List.of(
+                check("CONNECTIVITY", "FAILED")), 3000L, null));
+        assertThrows(BizException.class, () -> service.verifyRotation(model, "rejected", null));
+        verifyNoInteractions(certificationStore);
+    }
+
+    @Test
+    void expiryOfTheOldKeyDoesNotPreventRecheckingWithANewOne() {
+        AiModelCertificationRun expired = previousCertification();
+        LocalDateTime now = LocalDateTime.now();
+        expired.setCompletedAt(now.minusDays(2));
+        expired.setValidUntil(now.minusDays(1));
+        when(certificationProbe.probe(eq(model), any(), eq("replacement"), any()))
+            .thenReturn(new ModelCertificationProbe.ProbeResult(
+                List.of(check("CONNECTIVITY", "PASSED")), 120L, 32000));
+        when(modelPriceService.findEffectivePrice(eq("openai"), eq("gpt-test"), any()))
+            .thenReturn(price("2.5", "10"));
+
+        var evidence = service.verifyRotation(model, "replacement", null);
+
+        assertTrue(evidence.run().getValidUntil().isAfter(LocalDateTime.now()));
+        assertFalse(evidence.run().getValidUntil().isAfter(LocalDateTime.now().plusDays(1)));
+        verifyNoInteractions(certificationStore);
+    }
+
+    @Test
+    void newerCertificationCannotBeOverwrittenByASlowRotation() {
+        previousCertification();
+        when(certificationProbe.probe(eq(model), any(), eq("slow"), any()))
+            .thenReturn(new ModelCertificationProbe.ProbeResult(
+                List.of(check("CONNECTIVITY", "PASSED")), 120L, 32000));
+        when(modelPriceService.findEffectivePrice(eq("openai"), eq("gpt-test"), any()))
+            .thenReturn(price("2.5", "10"));
+        var evidence = service.verifyRotation(model, "slow", null);
+        AiModelCertification changed = new AiModelCertification();
+        changed.setCurrentRunId(72L);
+        when(certificationMapper.selectOne(any(QueryWrapper.class))).thenReturn(changed);
+
+        assertThrows(BizException.class, () -> service.recordRotation(evidence,
+            new SecretRefService.SecretWriteResult(20L, 5, "cipher", null)));
+        verifyNoInteractions(certificationStore);
+    }
+
+    private AiModelCertificationRun previousCertification() {
+        AiModelCertification snapshot = new AiModelCertification();
+        snapshot.setCurrentRunId(71L);
+        when(certificationMapper.selectOne(any(QueryWrapper.class))).thenReturn(snapshot);
+        AiModelCertificationRun prior = new AiModelCertificationRun();
+        prior.setId(71L);
+        prior.setEndpointRevision(3);
+        prior.setSecretVersion(4);
+        prior.setStatus("PASSED");
+        prior.setCompletedAt(LocalDateTime.now().minusDays(1));
+        prior.setValidUntil(LocalDateTime.now().plusDays(2));
+        prior.setRequiredContextTokens(8192);
+        prior.setMaxLatencyMs(1000L);
+        prior.setMaxInputPrice(new BigDecimal("5"));
+        prior.setMaxOutputPrice(new BigDecimal("20"));
+        prior.setChecksJson("""
+            [{"code":"STREAMING","status":"PASSED"},{"code":"TOOL_CALL","status":"SKIPPED"}]
+            """);
+        when(runMapper.selectOne(any(QueryWrapper.class))).thenReturn(prior);
+        return prior;
     }
 
     private ModelCertificationRequest request() {

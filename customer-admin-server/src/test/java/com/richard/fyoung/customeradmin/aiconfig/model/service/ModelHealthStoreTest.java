@@ -51,6 +51,25 @@ class ModelHealthStoreTest {
     }
 
     @Test
+    void rotationRestoresRoutingAfterRepeatedAuthFailuresAndLateOldProbeIsIgnored() {
+        LocalDateTime now = LocalDateTime.now();
+        AiModelHealthSnapshot current = current(ModelHealthStatus.UNHEALTHY, 7, 0);
+        current.setAuthStatus("FAILED");
+        current.setLastProbeAt(now.minusMinutes(1));
+        when(snapshotMapper.lockSnapshot(11L, "tenant-a")).thenReturn(current);
+        when(snapshotMapper.updateById(any(AiModelHealthSnapshot.class))).thenReturn(1);
+        ModelTestResult verified = new ModelTestResult(ConnectivityTestStatus.SUCCESS, now, null);
+        var switched = store.record(model(), verified, ModelProbeSource.ROTATION);
+        assertTrue(switched.snapshot().routingAvailable());
+        assertEquals("PASSED", switched.snapshot().authStatus());
+
+        var late = store.record(model(), failure(now.minusSeconds(1), ModelHealthErrorCategory.AUTH),
+            ModelProbeSource.MANUAL);
+        assertFalse(late.applied());
+        assertEquals("HEALTHY", late.snapshot().healthStatus());
+    }
+
+    @Test
     void firstAuthFailure_shouldCreateDegradedSnapshotAndAuditEvent() {
         when(snapshotMapper.lockSnapshot(11L, "tenant-a")).thenReturn(null);
         when(snapshotMapper.insertIgnore(any(AiModelHealthSnapshot.class))).thenReturn(1);

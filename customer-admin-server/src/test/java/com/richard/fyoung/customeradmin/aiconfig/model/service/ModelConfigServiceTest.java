@@ -21,6 +21,7 @@ import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDateTime;
@@ -66,6 +67,8 @@ class ModelConfigServiceTest {
     @BeforeEach
     void setUp() {
         mapper = mock(AiModelConfigMapper.class);
+        when(mapper.selectOne(any())).thenAnswer(invocation -> mapper.selectById(1L));
+        when(mapper.updateById(any(AiModelConfig.class))).thenReturn(1);
         ModelAssetService modelAssetService = mock(ModelAssetService.class);
         SecretRefService secretRefService = mock(SecretRefService.class);
         modelHealthService = mock(ModelHealthService.class);
@@ -93,7 +96,8 @@ class ModelConfigServiceTest {
             modelHealthService, modelImpactService,
             modelCertificationService,
             agentInstanceCache, runtimeConfigPublisher, tenantProperties,
-            mock(com.richard.fyoung.customeradmin.tenant.CrossTenantAuthority.class), endpointPolicy());
+            mock(com.richard.fyoung.customeradmin.tenant.CrossTenantAuthority.class), endpointPolicy(),
+            TransactionOperations.withoutTransaction());
     }
 
     @Test

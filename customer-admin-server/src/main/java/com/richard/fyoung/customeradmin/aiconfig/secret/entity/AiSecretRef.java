@@ -1,6 +1,7 @@
 package com.richard.fyoung.customeradmin.aiconfig.secret.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -24,6 +25,8 @@ public class AiSecretRef {
     private String externalRef;
     private Integer currentVersion;
     private String status;
+    /** 轮换时选择不设到期时间，必须清除旧版本的过期时间。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime expiresAt;
     private LocalDateTime lastRotatedAt;
     private Long lastRotatedBy;
