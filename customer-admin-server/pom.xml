@@ -18,6 +18,18 @@
         支持在线聊天与 VibeCoding（Spring MVC）</description>
 
     <dependencies>
+        <!-- 回环文件服务，用于验证 Admin 保存到对象存储及真实远程替换。 -->
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-sftp</artifactId>
+            <version>2.15.0</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.richardfyoung</groupId>
+            <artifactId>customer-tools</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- 显式覆盖父 POM 继承下来的 commons-lang3:3.13.0（dependency:tree -Dverbose 证实来自某个
              上游 BOM 的仲裁结果）——agentscope-harness 的 Docker 沙箱工作区投影（WorkspaceProjectionApplier
              用 tar 归档同步文件到容器）依赖 commons-compress，commons-compress 用到的

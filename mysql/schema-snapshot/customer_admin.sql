@@ -4,7 +4,7 @@
 -- 生成方式：scripts/export-schema-snapshot.sh
 --           新建临时空库执行 classpath:db/migration 的全部迁移后逐表导出，
 --           自增当前值已抹除。
--- 对应版本：Flyway V118
+-- 对应版本：Flyway V120
 -- 真源：customer-admin-server/src/main/resources/db/migration/
 --       改结构一律新增迁移，改本文件不会生效。
 -- 内容：全部表结构 + 迁移写入的系统种子数据（菜单权限树、角色、默认租户、admin 账号等）。
@@ -2395,6 +2395,140 @@ CREATE TABLE `sys_user_role` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户-角色关联';
 
 -- ----------------------------------------------------------------------------
+-- tool_sftp_allowlist
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_allowlist` (
+  `id` tinyint NOT NULL,
+  `enabled` tinyint NOT NULL DEFAULT '0',
+  `hosts` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '每行一个允许访问的主机名或 IP',
+  `revision` bigint NOT NULL DEFAULT '0' COMMENT '乐观锁版本号',
+  `updated_by` bigint DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `chk_sftp_allowlist_enabled` CHECK ((`enabled` in (0,1))),
+  CONSTRAINT `chk_sftp_allowlist_singleton` CHECK ((`id` = 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 内网访问白名单';
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_connection
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_connection` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `owner_id` bigint NOT NULL,
+  `name` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `group_name` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `remark` varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `host` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `port` int NOT NULL,
+  `username` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `login_mode` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `password_cipher` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+  `private_key_cipher` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+  `passphrase_cipher` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+  `fingerprint` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `root_path` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `connect_timeout_ms` int NOT NULL,
+  `read_timeout_ms` int NOT NULL,
+  `date_mode` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `date_template` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_sftp_owner` (`tenant_id`,`owner_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 私有连接';
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_connection_permission
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_connection_permission` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `connection_id` bigint NOT NULL,
+  `subject_type` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `subject_id` bigint NOT NULL,
+  `permissions` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sftp_subject` (`tenant_id`,`connection_id`,`subject_type`,`subject_id`),
+  KEY `idx_sftp_subject` (`tenant_id`,`subject_type`,`subject_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 连接用户及角色授权';
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_file_version
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_file_version` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `connection_id` bigint NOT NULL,
+  `path` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `path_hash` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `version_no` int NOT NULL,
+  `object_key` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `size_bytes` bigint NOT NULL,
+  `digest` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `user_id` bigint NOT NULL,
+  `username` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `publish_status` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'SAVED' COMMENT 'SAVED 已确认写入，UNCERTAIN 结果待核实',
+  `remark` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sftp_version` (`tenant_id`,`connection_id`,`path_hash`,`version_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 文件历史版本，正文由对象存储保管';
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_location
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_location` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `user_id` bigint NOT NULL,
+  `connection_id` bigint NOT NULL,
+  `kind` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `path` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `path_hash` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `visited_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sftp_location` (`tenant_id`,`user_id`,`connection_id`,`kind`,`path_hash`),
+  KEY `idx_sftp_recent` (`tenant_id`,`user_id`,`kind`,`visited_at`),
+  KEY `idx_sftp_location_connection` (`tenant_id`,`connection_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 个人收藏与最近访问目录';
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_operation_log
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_operation_log` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `connection_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `action` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `path` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `success` tinyint(1) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_sftp_audit` (`tenant_id`,`connection_id`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 操作审计';
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_transfer_task
+-- ----------------------------------------------------------------------------
+CREATE TABLE `tool_sftp_transfer_task` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `connection_id` bigint NOT NULL,
+  `path` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `upload_id` char(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `user_id` bigint NOT NULL,
+  `total_bytes` bigint NOT NULL,
+  `offset_bytes` bigint NOT NULL DEFAULT '0',
+  `status` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sftp_upload` (`tenant_id`,`connection_id`,`user_id`,`upload_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SFTP 分片上传断点';
+
+-- ----------------------------------------------------------------------------
 -- workbench_site
 -- ----------------------------------------------------------------------------
 CREATE TABLE `workbench_site` (
@@ -2663,7 +2797,10 @@ INSERT INTO `sys_permission` (`id`, `parent_id`, `perm_name`, `perm_code`, `type
   (273, 271, '处理售后申请与发票', 'after-sales:handle', 2, NULL, NULL, 'library', 2, NULL, NULL, 0),
   (274, 271, '审批退款', 'after-sales:approve', 2, NULL, NULL, 'library', 3, NULL, NULL, 0),
   (275, 220, '退租归档与擦除', 'tenant:offboard', 2, NULL, NULL, 'library', 4, NULL, NULL, 0),
-  (276, 220, '下载退租归档', 'tenant:archive-download', 2, NULL, NULL, 'library', 5, NULL, NULL, 0);
+  (276, 220, '下载退租归档', 'tenant:archive-download', 2, NULL, NULL, 'library', 5, NULL, NULL, 0),
+  (277, 0, '工具中心', 'tools', 1, '', 'Tools', 'library', 10, NULL, NULL, 0),
+  (278, 277, 'SFTP 文件管理', 'sftp:view', 1, '/tools/sftp', 'FolderOpened', 'library', 1, NULL, NULL, 0),
+  (279, 278, '配置 SFTP 服务器', 'sftp-admin:create', 2, NULL, NULL, 'library', 1, NULL, NULL, 0);
 
 -- ----------------------------------------------------------------------------
 -- sys_role · 系统种子数据
@@ -2765,3 +2902,9 @@ INSERT INTO `sys_user` (`id`, `username`, `password`, `nickname`, `email`, `emai
 -- ----------------------------------------------------------------------------
 INSERT INTO `sys_user_role` (`id`, `user_id`, `role_id`, `tenant_id`) VALUES
   (1, 1, 1, 'default');
+
+-- ----------------------------------------------------------------------------
+-- tool_sftp_allowlist · 系统种子数据
+-- ----------------------------------------------------------------------------
+INSERT INTO `tool_sftp_allowlist` (`id`, `enabled`, `hosts`, `revision`, `updated_by`, `updated_at`) VALUES
+  (1, 0, '', 0, NULL, NULL);

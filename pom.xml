@@ -22,6 +22,7 @@
         <module>customer-work-starter</module>
         <module>customer-work-app-server</module>
         <module>customer-channel</module>
+        <module>customer-tools</module>
         <module>customer-admin-server</module>
         <module>customer-work-gateway</module>
     </modules>

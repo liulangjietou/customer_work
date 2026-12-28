@@ -76,6 +76,15 @@ class ControlPlanePermissionsTest {
         }
     }
 
+    @Test
+    void onlySftpEndpointConfigurationRequiresControlPlaneButPublicDeploymentHidesAllSftp() {
+        assertTrue(ControlPlanePermissions.isControlPlaneOnly("sftp-admin:create"));
+        assertFalse(ControlPlanePermissions.isControlPlaneOnly("sftp:view"));
+        assertTrue(ControlPlanePermissions.isInternalTool("tools"));
+        assertTrue(ControlPlanePermissions.isInternalTool("sftp:view"));
+        assertTrue(ControlPlanePermissions.isInternalTool("sftp-admin:create"));
+    }
+
     /** 控制面专属不等于内部工具：模型配置是平台运营每天都用的能力，对外部署同样保留。 */
     @Test
     void shouldNotTakeDownPlatformOperationCapabilitiesOnPublicDeployment() {

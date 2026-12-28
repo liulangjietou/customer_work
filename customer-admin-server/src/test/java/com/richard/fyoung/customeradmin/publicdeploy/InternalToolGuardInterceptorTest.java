@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.HandlerMapping;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,6 +32,7 @@ class InternalToolGuardInterceptorTest {
     @Test
     void preHandle_shouldRejectInternalToolEndpoints() throws Exception {
         for (String uri : new String[] {
+            "/api/sftp", "/api/sftp/connections/test", "/api/sftp/download",
             "/api/sql/query/adhoc", "/api/sql/datasource", "/api/sql/define/list",
             "/api/workbench/site", "/api/workbench/token", "/api/workbench/agent/callback",
             "/api/devtools", "/api/devtools/http/send", "/api/devtools/cert/parse"}) {
@@ -90,6 +92,16 @@ class InternalToolGuardInterceptorTest {
             assertFalse(interceptor.preHandle(request(blockedUri), new MockHttpServletResponse(), null),
                 blockedUri + " 是内部工具命名空间本身，应被拦");
         }
+    }
+
+    @Test
+    void publicDeploymentBlocksSftpWithCustomServletContext() throws Exception {
+        var request = request("/admin/api/sftp/connections/5");
+        when(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))
+            .thenReturn("/api/sftp/connections/{id}");
+        var response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, null));
+        assertEquals(403, response.getStatus());
     }
 
     private HttpServletRequest request(String uri) {

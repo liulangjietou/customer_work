@@ -38,7 +38,7 @@ public record TenantTablePolicy(Map<String, String> retained, Set<String> platfo
                 new KeyedTable("ai_chat_session_state", "session_id", "::"),
                 new KeyedTable("sys_tenant", "tenant_code", null)),
             Set.of("ai_model_price", "ai_system_tool", "cw_usage_aggregation_lock", "login_carousel_image",
-                "sys_menu_change_log", "sys_permission", "flyway_schema_history"),
+                "sys_menu_change_log", "sys_permission", "flyway_schema_history", "tool_sftp_allowlist"),
             Map.ofEntries(
                 Map.entry("ai_channel_robot", Set.of("app_secret_cipher", "encoding_aes_key_cipher")),
                 Map.entry("ai_knowledge_base", Set.of("api_key", "extra_headers")),
@@ -46,6 +46,7 @@ public record TenantTablePolicy(Map<String, String> retained, Set<String> platfo
                 Map.entry("ai_model_config", Set.of("api_key")),
                 Map.entry("ai_model_experiment", Set.of("assignment_salt")),
                 Map.entry("ai_secret_material", Set.of("cipher_text")),
+                Map.entry("tool_sftp_connection", Set.of("password_cipher", "private_key_cipher", "passphrase_cipher")),
                 Map.entry("sql_datasource", Set.of("password")),
                 Map.entry("sys_user", Set.of("password")),
                 Map.entry("workbench_site", Set.of("password")),

@@ -65,6 +65,7 @@ public final class ControlPlanePermissions {
      * HTTP 工具可以拿服务端身份访问内网。留着只靠权限点挡，迟早有人配错角色。</p>
      */
     private static final Set<String> INTERNAL_TOOL_FAMILIES = Set.of(
+        "sftp-admin",
         "workbench",
         "workbench-site",
         "devtools",
@@ -75,6 +76,10 @@ public final class ControlPlanePermissions {
         "sql-define",
         "sql-query"
     );
+
+    // 只有端点配置允许选择出站目标，故只将 sftp-admin 纳入控制面。
+    // 已配置的连接可授权给同租户角色，菜单与接口仍须在公开部署时一起下架。
+    private static final Set<String> HIDDEN_ON_PUBLIC;
 
     /** 族内多数权限点可授予、仅个别必须收归控制面时，走这份逐点清单。 */
     private static final Set<String> CONTROL_PLANE_CODES = Set.of(
@@ -90,6 +95,9 @@ public final class ControlPlanePermissions {
         Set<String> families = new LinkedHashSet<>(CONTROL_PLANE_FAMILIES);
         families.addAll(INTERNAL_TOOL_FAMILIES);
         RESTRICTED_FAMILIES = Set.copyOf(families);
+        Set<String> hidden = new LinkedHashSet<>(INTERNAL_TOOL_FAMILIES);
+        hidden.addAll(Set.of("sftp", "tools"));
+        HIDDEN_ON_PUBLIC = Set.copyOf(hidden);
     }
 
     private ControlPlanePermissions() {
@@ -109,14 +117,14 @@ public final class ControlPlanePermissions {
     /**
      * 判断权限点是否属于内部运维工具，对外部署时连菜单与接口一并下架。
      *
-     * <p>内部工具必然也是控制面专属；反之不成立——模型配置是控制面专属，
+     * <p>公开部署的菜单限制独立于控制面角色授权。例如模型配置是控制面专属，
      * 但它是平台运营每天都要用的能力，对外部署同样保留。</p>
      */
     public static boolean isInternalTool(String permissionCode) {
         if (permissionCode == null || permissionCode.isBlank()) {
             return false;
         }
-        return matchesFamily(permissionCode, INTERNAL_TOOL_FAMILIES);
+        return matchesFamily(permissionCode, HIDDEN_ON_PUBLIC);
     }
 
     /** 权限点归属某一族：等于族名本身（一级菜单），或以“族名:”开头（族内具体操作）。 */
@@ -128,6 +136,6 @@ public final class ControlPlanePermissions {
 
     /** 内部工具族只读视图，供对外部署的菜单过滤与接口拦截共用同一份事实。 */
     public static Set<String> internalToolFamilies() {
-        return INTERNAL_TOOL_FAMILIES;
+        return HIDDEN_ON_PUBLIC;
     }
 }

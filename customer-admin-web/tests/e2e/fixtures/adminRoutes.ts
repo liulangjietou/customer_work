@@ -19,10 +19,11 @@ export interface StaticRouteCase {
 }
 
 /**
- * 与 src/router/component-map.ts 一一对应的 41 个静态业务路由。
+ * 与 src/router/component-map.ts 一一对应的静态业务路由。
  * 这里刻意显式列举，不从生产映射动态推导：新增页面时，E2E 必须先补 fixture 和挂载断言。
  */
 export const STATIC_ROUTE_CASES: readonly StaticRouteCase[] = [
+  { path: '/tools/sftp', menuTitle: 'SFTP 文件管理', readySelector: '.layout-main > .sftp-page' },
   { path: '/system/user', menuTitle: '成员与身份（服务端菜单）', readySelector: '.layout-main > .page' },
   { path: '/system/role', menuTitle: '角色管理', readySelector: '.layout-main > .page' },
   { path: '/system/log', menuTitle: '操作日志', readySelector: '.layout-main > .page' },
@@ -124,6 +125,7 @@ export function buildAdminMenuTree(): AdminMenuNode[] {
 
   const workbench = branch('我的工作台', 'workbench', 1, routes(
     '/system/devtools',
+    '/tools/sftp',
     '/workbench/site',
     '/workbench/sql-console',
   ), 'Suitcase')
