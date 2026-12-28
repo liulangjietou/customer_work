@@ -33,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -87,12 +88,89 @@ public class ModelCertificationService {
 
     public ModelCertificationVO certify(Long modelId, ModelCertificationRequest request) {
         AiModelConfig model = requireWritable(modelId);
+        SecretMetadataVO secret = secretRefService.metadata(model.getSecretRefId(), model.getTenantId());
+        CertificationEvidence evidence = evaluate(model, request, secretRefService.resolvePlaintext(model),
+            secret == null ? null : secret.currentVersion(), secret == null ? null : secret.expiresAt());
+        ModelCertificationStore.RecordResult recorded = certificationStore.record(evidence.run(),
+            evidence.passed(), evidence.failed(), model.getSecretRefId());
+        AiModelConfig currentModel = requireVisible(modelId);
+        SecretMetadataVO currentSecret = secretRefService.metadata(currentModel.getSecretRefId(),
+            currentModel.getTenantId());
+        ModelCertificationVO result = toVo(currentModel, evidence.run(), evidence.checks(), currentSecret);
+        if (!recorded.promoted()) {
+            result.setEffectiveStatus(ModelCertificationStatus.STALE.name());
+            result.setStaleReason("认证期间配置、凭据或更新认证运行已发生变化，本次结果未晋级");
+        }
+        return result;
+    }
+
+    /** 在用且受认证约束的部署，必须用候选凭据按原门槛实测，不能沿用旧凭据的认证结论。 */
+    RotationEvidence verifyRotation(AiModelConfig model, String candidate, LocalDateTime expiresAt) {
+        AiModelCertification snapshot = findSnapshot(model);
+        // 旧凭据可能已经过期或刚刚认证失败，只复用同一端点上次通过的门槛，绝不复用通过结论。
+        AiModelCertificationRun prior = CrossTenantOperations.execute(() -> runMapper.selectOne(
+            new QueryWrapper<AiModelCertificationRun>()
+                .eq("tenant_id", model.getTenantId())
+                .eq("model_config_id", model.getId())
+                .eq("endpoint_revision", model.getEndpointRevision())
+                .eq("status", ModelCertificationStatus.PASSED.name())
+                .orderByDesc("id").last("LIMIT 1")));
+        if (snapshot == null || prior == null || prior.getCompletedAt() == null || prior.getValidUntil() == null
+            || !prior.getValidUntil().isAfter(prior.getCompletedAt())) {
+            throw new BizException(ResultCode.PARAM_INVALID, "当前端点没有可复测的上线认证记录，原凭据未变更");
+        }
+        List<ModelCertificationCheckVO> checks = readChecks(prior.getChecksJson());
+        Duration validity = Duration.between(prior.getCompletedAt(), prior.getValidUntil());
+        int days = Math.toIntExact(validity.minusNanos(1).toDays() + 1);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime deadline = earlier(prior.getValidUntil().isAfter(now)
+            ? prior.getValidUntil() : now.plus(validity), expiresAt);
+        ModelCertificationRequest limits = new ModelCertificationRequest(prior.getRequiredContextTokens(),
+            prior.getMaxLatencyMs(), prior.getMaxInputPrice(), prior.getMaxOutputPrice(), days,
+            required(checks, "STREAMING"), required(checks, "TOOL_CALL"), required(checks, "STRUCTURED_OUTPUT"));
+        CertificationEvidence evidence = evaluate(model, limits, candidate, null, deadline);
+        if (evidence.failed() != 0 || !evidence.run().getValidUntil().isAfter(LocalDateTime.now())) {
+            throw new BizException(ResultCode.MODEL_TEST_FAILED, "新凭据未通过原上线认证门槛，原凭据未变更");
+        }
+        return new RotationEvidence(snapshot.getCurrentRunId(), evidence.run(), evidence.passed());
+    }
+
+    /** 只有显式跳过的能力可以免测，历史证据缺字段时保持严格校验。 */
+    private boolean required(List<ModelCertificationCheckVO> checks, String code) {
+        return checks.stream().noneMatch(check -> code.equals(check.code())
+            && ModelCertificationCheckStatus.SKIPPED.name().equals(check.status()));
+    }
+
+    /** 在切换事务中绑定实际写入的版本；并发认证已抢先晋级时整笔回滚。 */
+    void recordRotation(RotationEvidence evidence, SecretRefService.SecretWriteResult secret) {
+        AiModelCertificationRun run = evidence.run();
+        AiModelCertification current = CrossTenantOperations.execute(() -> certificationMapper.selectOne(
+            new QueryWrapper<AiModelCertification>()
+                .eq("model_config_id", run.getModelConfigId())
+                .eq("tenant_id", run.getTenantId())
+                .last("FOR UPDATE")));
+        run.setSecretVersion(secret.version());
+        if (current == null || !Objects.equals(current.getCurrentRunId(), evidence.previousRunId())
+            || !run.getValidUntil().isAfter(LocalDateTime.now())
+            || !certificationStore.record(run, evidence.passed(), 0, secret.refId()).promoted()) {
+            throw new BizException(ResultCode.CONFIG_EDIT_CONFLICT, "验证期间认证状态已变化，请刷新后重试");
+        }
+    }
+
+    record RotationEvidence(Long previousRunId, AiModelCertificationRun run, int passed) {
+    }
+
+    private record CertificationEvidence(AiModelCertificationRun run, List<ModelCertificationCheckVO> checks,
+                                         int passed, int failed) {
+    }
+
+    private CertificationEvidence evaluate(AiModelConfig model, ModelCertificationRequest request,
+                                             String secretValue, Integer secretVersion,
+                                             LocalDateTime validUntil) {
         Long attemptId = IdWorker.getId();
         LocalDateTime started = LocalDateTime.now();
         AiModelAsset asset = modelAssetService.requireVisible(model.getAssetId(), currentTenant(),
             tenantProperties.isEnabled());
-        SecretMetadataVO secret = secretRefService.metadata(model.getSecretRefId(), model.getTenantId());
-        String secretValue = secretRefService.resolvePlaintext(model);
 
         ModelCertificationProbe.ProbeResult evidence = certificationProbe.probe(model, asset, secretValue, request);
         List<ModelCertificationCheckVO> checks = new ArrayList<>(evidence.checks());
@@ -116,7 +194,7 @@ public class ModelCertificationService {
         run.setModelConfigId(model.getId());
         run.setStatus(status);
         run.setEndpointRevision(model.getEndpointRevision() == null ? 1 : model.getEndpointRevision());
-        run.setSecretVersion(secret == null ? null : secret.currentVersion());
+        run.setSecretVersion(secretVersion);
         run.setRequiredContextTokens(request.requiredContextTokens());
         run.setMaxLatencyMs(request.maxLatencyMs());
         run.setMaxInputPrice(request.maxInputPrice());
@@ -134,18 +212,8 @@ public class ModelCertificationService {
         run.setCompletedAt(completed);
         LocalDateTime requestedValidUntil = completed.plusDays(request.validDays());
         run.setValidUntil(failed == 0
-            ? earlier(requestedValidUntil, secret == null ? null : secret.expiresAt()) : null);
-        ModelCertificationStore.RecordResult recorded = certificationStore.record(run, passed, failed,
-            model.getSecretRefId());
-        AiModelConfig currentModel = requireVisible(modelId);
-        SecretMetadataVO currentSecret = secretRefService.metadata(currentModel.getSecretRefId(),
-            currentModel.getTenantId());
-        ModelCertificationVO result = toVo(currentModel, run, checks, currentSecret);
-        if (!recorded.promoted()) {
-            result.setEffectiveStatus(ModelCertificationStatus.STALE.name());
-            result.setStaleReason("认证期间配置、凭据或更新认证运行已发生变化，本次结果未晋级");
-        }
-        return result;
+            ? earlier(requestedValidUntil, validUntil) : null);
+        return new CertificationEvidence(run, checks, passed, failed);
     }
 
     public ModelCertificationVO current(Long modelId) {

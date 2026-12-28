@@ -70,6 +70,22 @@ class SecretRefServiceTest {
     }
 
     @Test
+    void rotationCommittedBetweenMetadataAndMaterialReadsResolvesOnlyTheNewActiveVersion() {
+        AiSecretRef old = ref(7L, "tenant-a", 1, null);
+        AiSecretRef current = ref(7L, "tenant-a", 2, null);
+        when(refMapper.selectOne(any(QueryWrapper.class))).thenReturn(old, current);
+        AiSecretMaterial material = new AiSecretMaterial();
+        material.setCipherText(cryptoUtil.encrypt("successor"));
+        when(materialMapper.selectOne(any(QueryWrapper.class))).thenAnswer(invocation -> {
+            QueryWrapper<AiSecretMaterial> condition = invocation.getArgument(0);
+            condition.getSqlSegment();
+            return condition.getParamNameValuePairs().containsValue(2) ? material : null;
+        });
+
+        assertEquals("successor", service.resolvePlaintext(model(7L, "tenant-a", "stale")));
+    }
+
+    @Test
     void resolveCipherText_shouldFallBackToLegacyColumnWhenSecretRefMissing() {
         String legacyCipher = cryptoUtil.encrypt("legacy-secret");
 

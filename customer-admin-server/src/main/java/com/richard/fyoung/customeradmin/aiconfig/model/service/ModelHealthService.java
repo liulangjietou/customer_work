@@ -34,7 +34,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -102,13 +104,53 @@ public class ModelHealthService {
         return resultFuture.thenApply(result -> persist ? persist(model, result, source) : result);
     }
 
+    /** 只把候选值发给已校验的目标。验证失败不写现网健康记录，供应商响应也不进入审计。 */
+    public ModelTestResult verifyCredential(AiModelConfig model, String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            throw new BizException(ResultCode.PARAM_MISSING, "新凭据不能为空");
+        }
+        Future<ModelTestResult> task;
+        try {
+            task = probeExecutor.submit(() -> executeProbe(model, truncateToMicros(LocalDateTime.now()), candidate));
+        } catch (TaskRejectedException e) {
+            throw new BizException(ResultCode.MODEL_TEST_FAILED, "验证服务繁忙，原凭据未变更，请稍后重试");
+        }
+        ModelTestResult result;
+        try {
+            result = task.get(probeTimeoutSeconds(), TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            task.cancel(true);
+            throw new BizException(ResultCode.MODEL_TEST_TIMEOUT, "新凭据验证超时，原凭据未变更");
+        } catch (InterruptedException e) {
+            task.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new BizException(ResultCode.MODEL_TEST_FAILED, "新凭据验证中断，原凭据未变更");
+        } catch (ExecutionException e) {
+            throw new BizException(ResultCode.MODEL_TEST_FAILED, "新凭据验证失败，原凭据未变更");
+        }
+        if (result.testStatus() != ConnectivityTestStatus.SUCCESS) {
+            if (ModelHealthErrorCategory.TIMEOUT.name().equals(result.errorCategory())) {
+                throw new BizException(ResultCode.MODEL_TEST_TIMEOUT, "新凭据验证超时，原凭据未变更");
+            }
+            String reason = ModelHealthErrorCategory.AUTH.name().equals(result.errorCategory())
+                ? "请检查密钥和模型调用权限" : "请检查模型端点和服务状态";
+            throw new BizException(ResultCode.MODEL_TEST_FAILED, "新凭据验证失败，原凭据未变更。" + reason);
+        }
+        return new ModelTestResult(result.testStatus(), result.testTime(), null,
+            result.healthStatus(), null, result.latencyMs());
+    }
+
+    private long probeTimeoutSeconds() {
+        return Math.max(MIN_TIMEOUT_SECONDS,
+            Math.min(monitorProperties.getProbeTimeoutSeconds(), MAX_TIMEOUT_SECONDS));
+    }
+
     /** 任务真正获得工作线程后才启动超时钟，排队时间不会误判为模型超时。 */
     private void executeWithDeadline(AiModelConfig model,
                                      CompletableFuture<ModelTestResult> resultFuture,
                                      AtomicReference<Future<?>> taskReference) {
         LocalDateTime probeStartedAt = truncateToMicros(LocalDateTime.now());
-        long timeoutSeconds = Math.max(MIN_TIMEOUT_SECONDS,
-            Math.min(monitorProperties.getProbeTimeoutSeconds(), MAX_TIMEOUT_SECONDS));
+        long timeoutSeconds = probeTimeoutSeconds();
         ScheduledFuture<?> timeout = null;
         try {
             timeout = timeoutScheduler.schedule(() -> {
@@ -120,7 +162,7 @@ public class ModelHealthService {
                     }
                 }
             }, Instant.now().plusSeconds(timeoutSeconds));
-            resultFuture.complete(executeProbe(model, probeStartedAt));
+            resultFuture.complete(executeProbe(model, probeStartedAt, null));
         } catch (Exception e) {
             log.error("model health probe failed, code={}, modelId={}",
                 "MODEL-HEALTH-PROBE-FAILED", model.getId());
@@ -171,13 +213,13 @@ public class ModelHealthService {
         return expired;
     }
 
-    private ModelTestResult executeProbe(AiModelConfig model, LocalDateTime probeStartedAt) {
+    private ModelTestResult executeProbe(AiModelConfig model, LocalDateTime probeStartedAt, String candidate) {
         long started = System.nanoTime();
         String secretValue = null;
         try {
             // 在读取凭据之前先拦截危险端点；Prober 建连时还会用同一策略固定 DNS 解析结果。
             endpointPolicy.validateAndNormalizeBaseUrl(model.getBaseUrl());
-            secretValue = secretRefService.resolvePlaintext(model);
+            secretValue = candidate != null ? candidate : secretRefService.resolvePlaintext(model);
             ModelTestResult raw = modelFactory.testConnectivity(
                 model.getProtocolAdapter() == null ? model.getProvider() : model.getProtocolAdapter(),
                 model.getBaseUrl(), secretValue, model.getModel());
@@ -200,6 +242,16 @@ public class ModelHealthService {
             return failedResult(category, sanitize(message, secretValue), elapsedMillis(started),
                 probeStartedAt);
         }
+    }
+
+    /** 与凭据切换同事务写入。调用方随后统一发布完整配置，无需再单独发布健康变化。 */
+    public void recordRotation(AiModelConfig model, ModelTestResult verified) {
+        LocalDateTime switchedAt = truncateToMicros(LocalDateTime.now());
+        ModelTestResult result = new ModelTestResult(verified.testStatus(), switchedAt, null,
+            verified.healthStatus(), null, verified.latencyMs());
+        healthStore.record(model, result, ModelProbeSource.ROTATION);
+        model.setTestStatus(result.testStatus());
+        model.setTestTime(switchedAt);
     }
 
     private ModelTestResult persist(AiModelConfig model, ModelTestResult result, ModelProbeSource source) {

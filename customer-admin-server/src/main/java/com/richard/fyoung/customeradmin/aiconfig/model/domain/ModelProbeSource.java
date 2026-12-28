@@ -5,5 +5,6 @@ public enum ModelProbeSource {
     MANUAL,
     SCHEDULED,
     RUNTIME,
+    ROTATION,
     MIGRATION
 }

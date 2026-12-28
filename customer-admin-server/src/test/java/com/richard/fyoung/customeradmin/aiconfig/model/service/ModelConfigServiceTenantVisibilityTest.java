@@ -28,6 +28,7 @@ import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -41,11 +42,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -76,6 +81,8 @@ class ModelConfigServiceTenantVisibilityTest {
     @BeforeEach
     void setUp() {
         mapper = mock(AiModelConfigMapper.class);
+        when(mapper.selectOne(any())).thenAnswer(invocation -> mapper.selectById(1L));
+        when(mapper.updateById(any(AiModelConfig.class))).thenReturn(1);
         modelReferenceAccess = mock(ModelReferenceAccess.class);
         crossTenantAuthority = mock(CrossTenantAuthority.class);
         cryptoUtil = new AesGcmCryptoUtil("0123456789abcdef");
@@ -99,6 +106,8 @@ class ModelConfigServiceTenantVisibilityTest {
             .thenAnswer(invocation -> new SecretRefService.SecretWriteResult(
                 20L, 2, cryptoUtil.encrypt(invocation.getArgument(1)), null));
         when(modelHealthService.findSnapshots(any())).thenReturn(Map.of());
+        when(modelHealthService.verifyCredential(any(), anyString()))
+            .thenReturn(new ModelTestResult(ConnectivityTestStatus.SUCCESS, LocalDateTime.now(), null));
         service = new ModelConfigService(
             mapper,
             modelReferenceAccess,
@@ -112,7 +121,8 @@ class ModelConfigServiceTenantVisibilityTest {
             tenantProperties,
             crossTenantAuthority,
             new ModelEndpointPolicy(List::of,
-                host -> new InetAddress[] {InetAddress.getByName("8.8.8.8")}));
+                host -> new InetAddress[] {InetAddress.getByName("8.8.8.8")}),
+            TransactionOperations.withoutTransaction());
         when(modelReferenceAccess.findReferences(any())).thenReturn(List.of());
     }
 
@@ -197,7 +207,8 @@ class ModelConfigServiceTenantVisibilityTest {
         AiModelConfig sharedModel = model(1L, TenantContext.DEFAULT);
         when(mapper.selectById(1L)).thenReturn(sharedModel);
         when(crossTenantAuthority.hasCurrentUserAuthority()).thenReturn(true);
-        when(modelReferenceAccess.findReferences(sharedModel)).thenReturn(List.of(
+        when(modelReferenceAccess.findReferences(argThat(current ->
+            current.getId().equals(1L) && TenantContext.DEFAULT.equals(current.getTenantId())))).thenReturn(List.of(
             reference("tenant-a", 11L, "agent-a"),
             reference("tenant-b", 22L, "agent-b")));
         doAnswer(invocation -> {
@@ -247,11 +258,134 @@ class ModelConfigServiceTenantVisibilityTest {
     }
 
     @Test
-    void rotateCredential_shouldPreflightAsRotationAndRepublishExperimentAgent() {
+    void editKeyOfReferencedDeploymentDoesNotDisableOrChangeCertificationPolicy() {
+        AiModelConfig deployment = model(1L, "tenant-a");
+        deployment.setLifecycleStatus("ACTIVE");
+        deployment.setAssetId(10L);
+        deployment.setCertificationRequired(0);
+        deployment.setEndpointRevision(3);
+        when(mapper.selectById(1L)).thenReturn(deployment);
+        doThrow(new BizException(ResultCode.RESOURCE_IN_USE, "部署存在生效引用"))
+            .when(modelImpactService).requireAllowed(deployment, "tenant-a", "DISABLE");
+
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-a")) {
+            service.update(1L, new ModelSaveRequest("shared-model", "openai", "next-key",
+                "https://api.openai.com/v1", "gpt-4o-mini", true, 1));
+        }
+
+        ArgumentCaptor<AiModelConfig> saved = ArgumentCaptor.forClass(AiModelConfig.class);
+        verify(mapper).updateById(saved.capture());
+        assertEquals("next-key", cryptoUtil.decrypt(saved.getValue().getApiKey()));
+        assertEquals(1, saved.getValue().getStatus());
+        assertEquals("ACTIVE", saved.getValue().getLifecycleStatus());
+        assertEquals(0, saved.getValue().getCertificationRequired());
+        assertEquals(3, saved.getValue().getEndpointRevision());
+        assertEquals(1, saved.getValue().getIsDefault());
+    }
+
+    @Test
+    void rejectedCandidateLeavesOriginalMaterialHealthAndPublicationUntouched() {
+        AiModelConfig deployment = model(1L, "tenant-a");
+        deployment.setLifecycleStatus("ACTIVE");
+        deployment.setAssetId(10L);
+        String original = deployment.getApiKey();
+        when(mapper.selectById(1L)).thenReturn(deployment);
+        when(modelHealthService.verifyCredential(any(), eq("bad-key")))
+            .thenThrow(new BizException(ResultCode.MODEL_TEST_FAILED, "新凭据验证失败"));
+
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-a")) {
+            assertThrows(BizException.class, () -> service.rotateCredential(1L,
+                new SecretRotationRequest("bad-key", null)));
+            assertThrows(BizException.class, () -> service.update(1L, new ModelSaveRequest("shared-model",
+                "openai", "bad-key", "https://api.openai.com/v1", "gpt-4o-mini", true, 1)));
+        }
+        assertEquals(original, deployment.getApiKey());
+        verify(secretRefService, never()).rotateOrCreate(any(), anyString(), any());
+        verify(mapper, never()).updateById(any(AiModelConfig.class));
+        verifyNoInteractions(agentInstanceCache, runtimeConfigPublisher);
+    }
+
+    @Test
+    void changingModelAndKeyTogetherStillRequiresDisablePreflight() {
+        AiModelConfig deployment = model(1L, "tenant-a");
+        deployment.setLifecycleStatus("ACTIVE");
+        deployment.setAssetId(10L);
+        when(mapper.selectById(1L)).thenReturn(deployment);
+        doThrow(new BizException(ResultCode.RESOURCE_IN_USE, "引用中"))
+            .when(modelImpactService).requireAllowed(deployment, "tenant-a", "DISABLE");
+
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-a")) {
+            BizException failure = assertThrows(BizException.class, () -> service.update(1L,
+                new ModelSaveRequest("shared-model", "openai", "new", "https://api.openai.com/v1",
+                    "different-model", false, 1)));
+            assertEquals(ResultCode.RESOURCE_IN_USE, failure.getResultCode());
+        }
+        verify(modelHealthService, never()).verifyCredential(any(), any());
+        verify(secretRefService, never()).rotateOrCreate(any(), anyString(), any());
+    }
+
+    @Test
+    void slowVerificationCannotOverwriteAnotherSuccessfulRotation() {
+        AiModelConfig original = model(1L, "tenant-a");
+        original.setLifecycleStatus("ACTIVE");
+        AiModelConfig newer = model(1L, "tenant-a");
+        newer.setLifecycleStatus("ACTIVE");
+        newer.setApiKey(cryptoUtil.encrypt("other-key"));
+        when(mapper.selectById(1L)).thenReturn(original);
+        doReturn(newer).when(mapper).selectOne(any());
+
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-a")) {
+            BizException failure = assertThrows(BizException.class, () -> service.rotateCredential(1L,
+                new SecretRotationRequest("slow-key", null)));
+            assertEquals(ResultCode.CONFIG_EDIT_CONFLICT, failure.getResultCode());
+        }
+        verify(secretRefService, never()).rotateOrCreate(any(), anyString(), any());
+        verifyNoInteractions(agentInstanceCache, runtimeConfigPublisher);
+    }
+
+    @Test
+    void updatingKeyCannotBypassCertificationOrStoreCandidateWhenRecheckFails() {
+        AiModelConfig deployment = model(1L, "tenant-a");
+        deployment.setLifecycleStatus("ACTIVE");
+        deployment.setCertificationRequired(1);
+        when(mapper.selectById(1L)).thenReturn(deployment);
+        when(modelCertificationService.verifyRotation(any(), eq("candidate"), isNull()))
+            .thenThrow(new BizException(ResultCode.MODEL_TEST_FAILED));
+
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-a")) {
+            assertThrows(BizException.class, () -> service.rotateCredential(1L,
+                new SecretRotationRequest("candidate", null)));
+        }
+        verify(secretRefService, never()).rotateOrCreate(any(), anyString(), any());
+        verify(mapper, never()).updateById(any(AiModelConfig.class));
+        verifyNoInteractions(agentInstanceCache, runtimeConfigPublisher);
+    }
+
+    @Test
+    void rotationRejectsExpiredCandidateAndForeignTenantBeforeProbe() {
+        when(mapper.selectById(1L)).thenReturn(model(1L, "tenant-a"));
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-a")) {
+            assertThrows(BizException.class, () -> service.rotateCredential(1L,
+                new SecretRotationRequest("candidate", LocalDateTime.now().minusDays(1))));
+        }
+        try (MockedStatic<TenantSession> ignored = effectiveTenant("tenant-b")) {
+            assertThrows(BizException.class, () -> service.rotateCredential(1L,
+                new SecretRotationRequest("candidate", null)));
+        }
+        verify(modelHealthService, never()).verifyCredential(any(), any());
+        verify(secretRefService, never()).rotateOrCreate(any(), anyString(), any());
+    }
+
+    @Test
+    void rotateCredential_shouldCertifyNewKeyBeforeRepublishingExperimentAgent() {
         AiModelConfig deployment = model(1L, "tenant-a");
         deployment.setLifecycleStatus(ModelDeploymentLifecycle.ACTIVE.name());
         when(mapper.selectById(1L)).thenReturn(deployment);
-        when(modelReferenceAccess.findReferences(deployment))
+        when(modelImpactService.requiresCertification(deployment, "tenant-a")).thenReturn(true);
+        var evidence = mock(ModelCertificationService.RotationEvidence.class);
+        when(modelCertificationService.verifyRotation(any(), eq("sk-rotated"), isNull())).thenReturn(evidence);
+        when(modelReferenceAccess.findReferences(argThat(current ->
+            current.getId().equals(1L) && "tenant-a".equals(current.getTenantId()))))
             .thenReturn(List.of(reference("tenant-a", 11L, "experiment-agent")));
         doAnswer(invocation -> {
             assertEquals("tenant-a", TenantContext.get());
@@ -265,7 +399,14 @@ class ModelConfigServiceTenantVisibilityTest {
             TenantContext.clear();
         }
 
-        verify(modelImpactService).requireAllowed(deployment, "tenant-a", "ROTATE");
+        var order = inOrder(modelHealthService, modelCertificationService, secretRefService, mapper,
+            runtimeConfigPublisher);
+        order.verify(modelHealthService).verifyCredential(any(), eq("sk-rotated"));
+        order.verify(modelCertificationService).verifyRotation(any(), eq("sk-rotated"), isNull());
+        order.verify(secretRefService).rotateOrCreate(any(), eq("sk-rotated"), isNull());
+        order.verify(mapper).updateById(any(AiModelConfig.class));
+        order.verify(modelCertificationService).recordRotation(eq(evidence), argThat(secret -> secret.version() == 2));
+        order.verify(runtimeConfigPublisher).publishForAgentId(11L);
         verify(agentInstanceCache).invalidate("experiment-agent");
         verify(runtimeConfigPublisher).publishForAgentId(11L);
     }
@@ -276,14 +417,15 @@ class ModelConfigServiceTenantVisibilityTest {
         deployment.setStatus(0);
         deployment.setLifecycleStatus(ModelDeploymentLifecycle.DRAFT.name());
         when(mapper.selectById(1L)).thenReturn(deployment);
-        doThrow(new BizException(ResultCode.RESOURCE_IN_USE, "在线实验撤流尚未确认"))
-            .when(modelImpactService).requireAllowed(deployment, "tenant-a", "ROTATE");
+        when(modelImpactService.requiresCertification(deployment, "tenant-a")).thenReturn(true);
+        when(modelCertificationService.verifyRotation(any(), eq("sk-rotated"), isNull()))
+            .thenThrow(new BizException(ResultCode.MODEL_TEST_FAILED));
 
         try (MockedStatic<TenantSession> tenantSession = effectiveTenant("tenant-a")) {
             BizException exception = assertThrows(BizException.class,
                 () -> service.rotateCredential(1L, new SecretRotationRequest("sk-rotated", null)));
 
-            assertEquals(ResultCode.RESOURCE_IN_USE, exception.getResultCode());
+            assertEquals(ResultCode.MODEL_TEST_FAILED, exception.getResultCode());
         }
 
         verify(secretRefService, never()).rotateOrCreate(any(), anyString(), any());

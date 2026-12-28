@@ -47,6 +47,16 @@ public class ModelHealthStateMachine {
         return snapshot;
     }
 
+    /** 旧凭据的鉴权失败不计入新版本的恢复窗口。人工路由覆盖和非鉴权故障的恢复策略不变。 */
+    public void applyVerifiedRotation(AiModelHealthSnapshot snapshot, ModelTestResult result,
+                                      LocalDateTime occurredAt) {
+        if ("FAILED".equals(snapshot.getAuthStatus()) && result.testStatus() == ConnectivityTestStatus.SUCCESS) {
+            snapshot.setHealthStatus(ModelHealthStatus.UNKNOWN.name());
+            snapshot.setConsecutiveSuccesses(0);
+        }
+        applyProbe(snapshot, result, occurredAt);
+    }
+
     public void applyProbe(AiModelHealthSnapshot snapshot, ModelTestResult result,
                            LocalDateTime occurredAt) {
         boolean success = result.testStatus() == ConnectivityTestStatus.SUCCESS;

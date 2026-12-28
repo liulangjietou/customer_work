@@ -54,17 +54,39 @@ class ModelImpactServiceTest {
     }
 
     @Test
-    void requireAllowed_shouldDescribeCredentialRotationBlockerAccurately() {
+    void rotationKeepsReferencesVisibleWithoutBlockingAndDisableStillBlocks() {
         ModelImpactMapper mapper = mock(ModelImpactMapper.class);
-        when(mapper.findImpacts(9L, "tenant-a"))
-            .thenReturn(List.of(item("MODEL_EXPERIMENT", true)));
+        when(mapper.findImpacts(9L, "tenant-a")).thenAnswer(invocation -> List.of(
+            item("AGENT", true), item("CHANNEL_ROBOT", true), item("MODEL_EXPERIMENT", true),
+            item("ROUTE_POLICY", true), item("PUBLISH_TASK", true), item("CONFIG_VERSION", false)));
         ModelImpactService service = new ModelImpactService(mapper);
 
-        BizException exception = assertThrows(BizException.class,
-            () -> service.requireAllowed(model(), "tenant-a", "ROTATE"));
+        ModelImpactVO rotation = service.query(model(), "tenant-a", "ROTATE");
 
-        assertEquals(ResultCode.RESOURCE_IN_USE, exception.getResultCode());
-        assertTrue(exception.getMessage().contains("轮换凭据"));
+        assertTrue(rotation.allowed());
+        assertEquals(0, rotation.blockerCount());
+        assertEquals(6, rotation.totalCount());
+        assertTrue(rotation.items().stream().noneMatch(ModelImpactItemVO::getBlocking));
+        assertEquals(5, service.query(model(), "tenant-a", "DISABLE").blockerCount());
+        assertFalse(service.query(model(), "tenant-a", "DELETE").allowed());
+    }
+
+    @Test
+    void rotationProjectionKeepsOnlyActivePolicyConstraintsAndCannotChangeLaterDisableChecks() {
+        ModelImpactMapper mapper = mock(ModelImpactMapper.class);
+        ModelImpactItemVO inactive = item("ROUTE_POLICY", false);
+        inactive.setStatus("ACTIVE");
+        ModelImpactItemVO active = item("AGENT", true);
+        when(mapper.findImpacts(9L, null)).thenReturn(List.of(inactive, active));
+        ModelImpactService service = new ModelImpactService(mapper);
+        assertTrue(service.query(model(), null, "ROTATE").allowed());
+        assertFalse(service.requiresCertification(model(), null));
+        assertFalse(service.query(model(), null, "DISABLE").allowed());
+
+        when(mapper.findImpacts(9L, null)).thenReturn(List.of(item("ROUTE_POLICY", true)));
+        assertTrue(service.requiresCertification(model(), null));
+        when(mapper.findImpacts(9L, null)).thenReturn(List.of(item("MODEL_EXPERIMENT", true)));
+        assertTrue(service.requiresCertification(model(), null));
     }
 
     private AiModelConfig model() {

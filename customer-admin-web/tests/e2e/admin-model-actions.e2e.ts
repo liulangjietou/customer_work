@@ -88,6 +88,25 @@ async function governance(page: Page, name = 'A') {
   await expect(drawer(page).getByRole('heading', { name: `验收部署 ${name}`, exact: true })).toBeVisible()
 }
 
+test('编辑在用部署只换凭据时保持启用，重新打开不会回填凭据', async ({ page }) => {
+  const writes = await setup(page)
+  const edit = row(page).getByRole('button', { name: '编辑', exact: true })
+  await edit.click()
+  const input = form(page).locator('.el-form-item').filter({ hasText: /^新凭据/ }).locator('input')
+  await expect(input).toHaveValue('')
+  await input.fill('new-credential')
+  await form(page).getByRole('button', { name: '保存部署', exact: true }).click()
+  await expect(form(page)).not.toBeVisible()
+  expect(writes).toEqual([{
+    path: '/api/aiconfig/model/11', method: 'PUT',
+    data: expect.objectContaining({
+      apiKey: 'new-credential', status: 1, lifecycleStatus: 'ACTIVE', model: 'acceptance-model',
+    }),
+  }])
+  await edit.click()
+  await expect(input).toHaveValue('')
+})
+
 test('部署停用预检失败保留输入，重试期间锁定正在提交的表单', async ({ page }) => {
   const writes = await setup(page)
   let held: Route | undefined
@@ -165,6 +184,34 @@ test('治理抽屉旧详情迟到不得覆盖另一个部署的详情', async ({
   await release(page, held!, models[0])
   await expect(drawer(page).getByRole('heading', { name: '验收部署 B', exact: true })).toBeVisible()
   await expect(drawer(page)).not.toContainText('验收部署 A')
+})
+
+test('在用部署先验证新凭据，失败后可重试，成功后清除输入', async ({ page }) => {
+  await setup(page)
+  await governance(page)
+  await drawer(page).getByRole('tab', { name: '凭据治理', exact: true }).click()
+  await expect(drawer(page).getByText(/先验证新凭据/)).toBeVisible()
+  await page.route('**/api/aiconfig/model/11/impact?*', route => route.fulfill({ json: ok({
+    ...impact, action: 'ROTATE', totalCount: 1,
+    items: [{ resourceType: 'AGENT', resourceName: '在用智能体', blocking: false }],
+  }) }))
+  const input = rotationInput(page)
+  await input.fill('next-credential')
+  let attempts = 0
+  await page.route('**/api/aiconfig/model/11/credential', async route => {
+    expect(route.request().postDataJSON().secretValue).toBe('next-credential')
+    attempts++
+    await route.fulfill({ json: attempts === 1
+      ? { code: 40002, message: '新凭据验证失败，原凭据未变更' }
+      : ok({ currentVersion: 2, status: 'ACTIVE' }) })
+  })
+  const submit = drawer(page).getByRole('button', { name: '确认轮换', exact: true })
+  await submit.click()
+  await expect(page.getByText('新凭据验证失败，原凭据未变更')).toBeVisible()
+  await expect(input).toHaveValue('next-credential')
+  await submit.click()
+  await expect(input).toHaveValue('')
+  expect(attempts).toBe(2)
 })
 
 test('凭据轮换从预检起锁定输入，失败后保留新值供重试', async ({ page }) => {

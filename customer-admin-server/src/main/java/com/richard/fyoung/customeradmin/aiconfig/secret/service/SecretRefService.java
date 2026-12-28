@@ -134,16 +134,27 @@ public class SecretRefService {
             return legacyCipherText;
         }
         AiSecretRef ref = requireUsableRef(refId, tenantId);
-        AiSecretMaterial material = CrossTenantOperations.execute(() -> secretMaterialMapper.selectOne(
-            new QueryWrapper<AiSecretMaterial>()
-                .eq("tenant_id", tenantId)
-                .eq("secret_ref_id", refId)
-                .eq("version", ref.getCurrentVersion())
-                .eq("status", SecretMaterialStatus.ACTIVE.name())));
+        AiSecretMaterial material = activeMaterial(ref);
+        if (material == null) {
+            // 两次读取之间恰好提交了轮换。只跟随已验证的新版本重读一次，不回退到失效密文。
+            AiSecretRef latest = requireUsableRef(refId, tenantId);
+            if (!ref.getCurrentVersion().equals(latest.getCurrentVersion())) {
+                material = activeMaterial(latest);
+            }
+        }
         if (material == null || !StringUtils.hasText(material.getCipherText())) {
             throw new BizException(ResultCode.RESOURCE_NOT_FOUND, "当前凭据版本不存在");
         }
         return material.getCipherText();
+    }
+
+    private AiSecretMaterial activeMaterial(AiSecretRef ref) {
+        return CrossTenantOperations.execute(() -> secretMaterialMapper.selectOne(
+            new QueryWrapper<AiSecretMaterial>()
+                .eq("tenant_id", ref.getTenantId())
+                .eq("secret_ref_id", ref.getId())
+                .eq("version", ref.getCurrentVersion())
+                .eq("status", SecretMaterialStatus.ACTIVE.name())));
     }
 
     public String resolvePlaintext(AiModelConfig model) {
