@@ -11,6 +11,7 @@ export type NavigationSectionKey =
   | 'operate'
   | 'govern'
   | 'settings'
+  | `menu:${number}`
 
 interface NavigationSectionDefinition {
   key: NavigationSectionKey
@@ -21,6 +22,9 @@ interface NavigationSectionDefinition {
 }
 
 export interface NavigationSection extends NavigationSectionDefinition {
+  /** 自定义一级页面直接跳转，目录沿用分组的展开交互。 */
+  directPath?: string
+  iconUrl?: string
   /** 后端原始一级节点，用于按当前路由反推生命周期分区。 */
   sourceNodes: MenuNode[]
   /** 上下文菜单实际展示的节点；智能体分区会把 workspace 的动态子节点提升一层。 */
@@ -124,14 +128,31 @@ function sectionKeyForPath(path: string): NavigationSectionKey {
   return 'overview'
 }
 
-function sectionKeyForRoot(node: MenuNode): NavigationSectionKey {
-  if (node.permCode && ROOT_SECTION_BY_PERM_CODE[node.permCode]) {
+function builtInSectionKey(node: MenuNode): NavigationSectionKey | undefined {
+  // 兼容没有权限码的旧菜单树。有权限码时只按内置清单归类，避免自定义目录被路径前缀吞掉。
+  if (!node.permCode) return sectionKeyForPath(node.path ?? '')
+  if (Object.hasOwn(ROOT_SECTION_BY_PERM_CODE, node.permCode)) {
     return ROOT_SECTION_BY_PERM_CODE[node.permCode]
   }
+}
 
-  // 管理员可在菜单管理中新增一级目录。权限码尚未纳入映射时，按路径做保守归类；仍无法识别的
-  // 节点进入“总览”兜底，既保持六类信息架构，也确保新功能不会因前端发布节奏落后而被静默隐藏。
-  return sectionKeyForPath(node.path ?? '')
+function customSection(node: MenuNode): NavigationSection | null {
+  const roots = [node]
+  const itemCount = countMenuEntries(roots)
+  if (!itemCount) return null
+
+  return {
+    key: `menu:${node.id}`,
+    label: node.name,
+    title: node.name,
+    icon: node.iconType !== 'image' && node.icon ? node.icon : 'Folder',
+    iconUrl: node.iconType === 'image' && node.icon ? node.icon : undefined,
+    searchPlaceholder: `查找${node.name}`,
+    directPath: node.children?.length ? undefined : node.path ?? undefined,
+    sourceNodes: roots,
+    menuNodes: roots,
+    itemCount,
+  }
 }
 
 /**
@@ -142,11 +163,21 @@ export function buildNavigationSections(tree: MenuNode[]): NavigationSection[] {
   for (const definition of SECTION_DEFINITIONS) {
     sourceBuckets.set(definition.key, [])
   }
+  const customSections: NavigationSection[] = []
   for (const node of tree) {
-    sourceBuckets.get(sectionKeyForRoot(node))?.push(node)
+    const key = builtInSectionKey(node)
+    if (key) {
+      sourceBuckets.get(key)?.push(node)
+    } else {
+      const section = customSection(node)
+      if (section) customSections.push(section)
+    }
   }
 
-  return SECTION_DEFINITIONS.flatMap((definition) => {
+  const sections: NavigationSection[] = []
+  for (const definition of SECTION_DEFINITIONS) {
+    // 服务端已按 sort 排序，设置分区即使不可见也要插入自定义菜单。
+    if (definition.key === 'settings') sections.push(...customSections)
     const sourceNodes = sourceBuckets.get(definition.key) ?? []
     let menuNodes = sourceNodes
     let itemCount = countMenuEntries(sourceNodes)
@@ -183,8 +214,9 @@ export function buildNavigationSections(tree: MenuNode[]): NavigationSection[] {
     }
 
     const shouldShow = definition.key === 'overview' || sourceNodes.length > 0
-    return shouldShow ? [{ ...definition, sourceNodes, menuNodes, itemCount }] : []
-  })
+    if (shouldShow) sections.push({ ...definition, sourceNodes, menuNodes, itemCount })
+  }
+  return sections
 }
 
 /** 目录只负责展开，计数以用户实际可以进入的末级页面为准。 */

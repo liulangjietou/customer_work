@@ -103,7 +103,8 @@ function resultMeta(index: number): string {
   const command = results.value[index]
   if (!command) return ''
   const ancestors = command.trail.slice(0, -1)
-  return [command.sectionTitle, ...ancestors].join(' · ')
+  if (ancestors[0] !== command.sectionTitle) ancestors.unshift(command.sectionTitle)
+  return ancestors.join(' · ')
 }
 
 onMounted(() => window.addEventListener('keydown', handleGlobalShortcut))
