@@ -54,7 +54,7 @@ interface DisplaySession {
 /**
  * 合并后端已落库列表与内存活跃会话：
  * - 进行中的会话（含第一轮还没落库的新会话）后端可能拉不到，用 liveSessions 补进来，保证「找得到」；
- * - 两边都有的同一 sessionId 以后端摘要为准（内容更完整），只把内存的 streaming 标记叠加上去；
+ * - 同一 sessionId 的摘要使用后端预览；进行中时使用窗口内的消息数，包含尚未落库的本轮；
  * - 进行中的会话统一置顶，其余保持后端返回的时间倒序。
  */
 const displaySessions = computed<DisplaySession[]>(() => {
@@ -65,7 +65,7 @@ const displaySessions = computed<DisplaySession[]>(() => {
     merged.set(s.sessionId, {
       sessionId: s.sessionId,
       preview: s.preview,
-      messageCount: s.messageCount,
+      messageCount: live?.streaming ? live.messageCount : s.messageCount,
       lastMessageTime: s.lastMessageTime,
       streaming: live?.streaming ?? false,
     })
