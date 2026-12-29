@@ -39,6 +39,7 @@ const props = defineProps<{
   initialSessionId?: string
   historyActive?: boolean
 }>()
+const emit = defineEmits<{ sessionChange: [sessionId?: string] }>()
 
 /**
  * 会话状态全部在 Pinia store（chatConversations）里，本组件只是"当前正在看哪个会话"的视图：
@@ -79,6 +80,7 @@ onDeactivated(() => {
 })
 const themeStore = useThemeStore()
 const auth = useAuthStore()
+store.connectWindows(props.agentCode, auth.token ?? '')
 const sourcesOpen = ref(false)
 const sourcesMessageId = ref<string | null>(null)
 let sourcesTrigger: HTMLButtonElement | null = null
@@ -158,6 +160,7 @@ function closeDetails() {
 
 function newSession() {
   store.newSession(props.agentCode)
+  emit('sessionChange')
 }
 
 // 附件上传（回形针按钮 + 输入框 ⌘/Ctrl+V 粘贴）统一走组合式函数，与 VibeCodingPanel 共用同一条链路
@@ -182,10 +185,10 @@ function buildMessageWithAttachments(conv: ChatConversation, text: string): stri
   return text ? `${attachmentText}\n\n${text}` : attachmentText
 }
 
-async function openSession(targetSessionId: string) {
+async function openSession(targetSessionId: string, automatic = false) {
   historyLoading.value = true
   try {
-    await store.openSession(props.agentCode, targetSessionId)
+    await store.openSession(props.agentCode, targetSessionId, automatic)
     scrollToBottom()
   } catch (error) {
     ElMessage.error('历史会话加载失败：' + (error instanceof Error ? error.message : String(error)))
@@ -200,7 +203,7 @@ async function openSession(targetSessionId: string) {
  */
 function restoreMostRecentSession(targetSessionId: string) {
   if (shouldRestoreMostRecentSession(active.value, targetSessionId, props.initialSessionId)) {
-    openSession(targetSessionId)
+    openSession(targetSessionId, true)
   }
 }
 
@@ -283,11 +286,29 @@ watch(
 watch(
   () => props.initialSessionId,
   (id) => {
-    if (id) {
+    if (id && id !== activeSessionId.value) {
       openSession(id)
     }
   },
   { immediate: true },
+)
+
+// 空白占位还没有服务端归属，不能生成可复制的会话链接。
+const linkedSessionId = computed(() => active.value?.addressable ? active.value.sessionId : undefined)
+watch(linkedSessionId, id => {
+  if (id && viewActive.value && props.historyActive && id !== props.initialSessionId) {
+    emit('sessionChange', id)
+  }
+})
+// 从菜单返回或切回对话面板时，仍优先处理从其它页面明确指定的会话。
+watch([viewActive, () => props.historyActive], ([visible, selected]) => {
+  if (visible && selected && !props.initialSessionId && linkedSessionId.value) {
+    emit('sessionChange', linkedSessionId.value)
+  }
+}, { immediate: true })
+watch(
+  () => active.value?.following && active.value.messages.at(-1)?.text,
+  () => { if (active.value?.following) scrollToBottom() },
 )
 
 // 从 keep-alive 缓存里重新激活时滚到最新内容——离开期间进行中的会话仍在后台追加增量。
@@ -448,7 +469,9 @@ defineExpose({ newSession })
         <p class="composer-hint">
           {{
             active?.streaming
-              ? '任务进行中，可继续编写下一条草稿'
+              ? active.following
+                ? '正在同步原窗口的回复，可继续编写下一条草稿'
+                : '任务进行中，可继续编写下一条草稿'
               : 'Enter 发送 · Shift + Enter 换行'
           }}
         </p>

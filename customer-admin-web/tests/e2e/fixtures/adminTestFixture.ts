@@ -229,7 +229,7 @@ const API_FIXTURES: readonly ApiFixture[] = [
   {
     method: 'GET',
     path: '/sql/query/meta',
-    value: (url) => ({
+    value: (url: URL) => ({
       defineKey: url.searchParams.get('defineKey') ?? '',
       sqlDescribe: '资金对账演示报表',
       autoLoad: false,

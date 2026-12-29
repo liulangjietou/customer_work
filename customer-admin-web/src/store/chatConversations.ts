@@ -14,6 +14,13 @@ import { revokeAttachmentPreviews, type MessageAttachmentVM } from '@/utils/atta
 import { createTextChunkBatcher } from '@/utils/textChunkBatcher'
 import { presentChatHistory } from '@/utils/chatMessagePresentation'
 import { createChatCompletion } from '@/utils/chatCompletion'
+import {
+  connectChatWindows,
+  type ChatWindowUpdate,
+  type LiveChatTurn,
+  type SharedChatTurn,
+} from '@/utils/chatWindowSync'
+import { shouldRestoreMostRecentSession } from '@/utils/conversationRestore'
 import type {
   ChatMessagePhase,
   ExecutionMode,
@@ -70,6 +77,9 @@ export interface ChatAttachmentItem {
  */
 export interface ChatConversation {
   pendingMessage: PendingWorkspaceMessage | null
+  /** 已受理或从服务端打开，允许把会话标识写入地址栏。 */
+  addressable: boolean
+  following?: LiveChatTurn
   sessionId: string
   messages: ChatMessage[]
   input: string
@@ -88,6 +98,9 @@ export interface ChatConversation {
 interface AgentChatState {
   conversations: Record<string, ChatConversation>
   activeId: string
+  windows?: ReturnType<typeof connectChatWindows>
+  /** 新建、主动选择或发送之后，迟到的初始历史和其它窗口不得抢回焦点。 */
+  selection: number
 }
 
 const PREVIEW_MAX_LENGTH = 40
@@ -98,6 +111,7 @@ export function createChatConversation(
 ): ChatConversation {
   return {
     pendingMessage: null,
+    addressable: false,
     sessionId,
     messages,
     input: '',
@@ -109,6 +123,46 @@ export function createChatConversation(
     mode: 'auto',
     pendingPlans: new Map(),
   }
+}
+
+/**
+ * 返回是否需要更新历史列表。异步历史和其它窗口只能补充消息，不能覆盖本窗口的
+ * 执行、待核对请求或草稿。只有首次进入且没有主动选择时，才定位到最近受理的任务。
+ */
+function applyWindowUpdate(agent: AgentChatState, turn: LiveChatTurn, update: ChatWindowUpdate) {
+  const { sessionId, clientMessageId } = turn
+  let target = agent.conversations[sessionId]
+  if (target?.pendingMessage || (target?.streaming && !target.following)) return false
+  if (target?.following && target.following.acceptedAtMs > turn.acceptedAtMs) return false
+
+  if (update.kind !== 'snapshot') {
+    if (!target?.streaming || target.following?.clientMessageId !== clientMessageId) return false
+    const last = target.messages.length - 1
+    if (update.kind === 'reply') {
+      target.messages[last] = update.reply
+      return false
+    }
+    createChatCompletion(target.messages[last], target).complete()
+    return true
+  }
+
+  const active = agent.conversations[agent.activeId]
+  if (!target) {
+    agent.conversations[sessionId] = createChatConversation(sessionId)
+    target = agent.conversations[sessionId]
+  }
+  for (const message of target.messages) revokeAttachmentPreviews(message.attachments ?? [])
+  target.messages = update.messages
+  target.addressable = true
+  target.streaming = update.streaming
+  target.following = turn
+  target.interrupted = target.messages.at(-1)?.phase === 'STOPPED'
+  if (!update.streaming) target.interrupting = false
+  if (!agent.selection && !active.input && !active.attachments.length
+    && (!active.following || active.following.acceptedAtMs < turn.acceptedAtMs)) {
+    agent.activeId = sessionId
+  }
+  return !update.streaming
 }
 
 /**
@@ -175,6 +229,7 @@ export const useChatConversationsStore = defineStore('chatConversations', {
   actions: {
     /** 新登录、退出和强制改密立即撤销旧会话内存；先断开归属，再取消连接以拒绝迟到回调。 */
     resetForLogin() {
+      for (const agent of Object.values(this.byAgent)) agent.windows?.close()
       const previous = Object.values(this.byAgent).flatMap(agent => Object.values(agent.conversations))
       this.byAgent = {}
       this.historyVersion = {}
@@ -190,7 +245,20 @@ export const useChatConversationsStore = defineStore('chatConversations', {
       this.byAgent[agentCode] = {
         conversations: { [sid]: createChatConversation(sid) },
         activeId: sid,
+        selection: 0,
       }
+    },
+
+    /** 仅发送窗口持有 SSE 和重试权。查看窗口只更新消息，保留自己的输入和待发送附件。 */
+    connectWindows(agentCode: string, token: string) {
+      const agent = this.byAgent[agentCode]
+      if (!agent || agent.windows) return
+      agent.windows = connectChatWindows(agentCode, token, (turn, update) => {
+        if (this.byAgent[agentCode] !== agent) return
+        if (applyWindowUpdate(agent, turn, update)) {
+          this.historyVersion[agentCode] = (this.historyVersion[agentCode] ?? 0) + 1
+        }
+      })
     },
 
     /**
@@ -200,8 +268,9 @@ export const useChatConversationsStore = defineStore('chatConversations', {
     newSession(agentCode: string) {
       this.ensureAgent(agentCode)
       const agent = this.byAgent[agentCode]
+      agent.selection++
       const cur = agent.conversations[agent.activeId]
-      if (cur && cur.messages.length === 0 && !cur.streaming) {
+      if (cur && !cur.addressable && cur.messages.length === 0 && !cur.streaming) {
         cur.input = ''
         // 复用空白会话相当于放弃这些待发送附件（不会再被发送），立即 revoke 图片本地 objectURL 防泄漏
         revokeAttachmentPreviews(cur.attachments)
@@ -215,38 +284,44 @@ export const useChatConversationsStore = defineStore('chatConversations', {
 
     /**
      * 打开会话：store 里已有（进行中或本次加载过的）直接切激活，保留实时增量不回源覆盖；
-     * 只有没有的纯历史会话才回源拉消息。返回是否发生了网络加载（供组件控制 loading 态）。
+     * 仅对尚未加载的历史会话回源拉取，等待期间以用户最后一次选择为准。
      */
-    async openSession(agentCode: string, targetSessionId: string): Promise<void> {
+    async openSession(agentCode: string, targetSessionId: string, automatic = false): Promise<void> {
       this.ensureAgent(agentCode)
       const agent = this.byAgent[agentCode]
+      if (automatic && agent.selection) return
+      const selection = automatic ? agent.selection : ++agent.selection
       if (agent.conversations[targetSessionId]) {
         agent.activeId = targetSessionId
         return
       }
       const history = await getChatSessionMessages(agentCode, targetSessionId)
-      if (this.byAgent[agentCode] !== agent) return
-      agent.conversations[targetSessionId] = createChatConversation(
-        targetSessionId,
-        presentChatHistory(history),
-      )
+      if (this.byAgent[agentCode] !== agent || agent.selection !== selection) return
+      if (automatic && !shouldRestoreMostRecentSession(this.activeOf(agentCode), targetSessionId, undefined)) return
+      // 等待历史期间可能已收到了原窗口的实时消息，旧快照不得覆盖它。
+      if (!agent.conversations[targetSessionId]) {
+        const conv = createChatConversation(targetSessionId, presentChatHistory(history))
+        conv.addressable = true
+        agent.conversations[targetSessionId] = conv
+      }
       agent.activeId = targetSessionId
+    },
+
+    /** 回执丢失时先查库；仅明确未受理时重试冻结的原请求。 */
+    async reconcileMessage(agentCode: string) {
+      const conv = this.activeOf(agentCode)
+      if (!conv?.pendingMessage) return
+      await reconcileWorkspaceMessage(conv,
+        id => getChatReceipt(agentCode, conv.sessionId, id),
+        () => this.byAgent[agentCode]?.conversations[conv.sessionId] === conv,
+        () => getChatSessionMessages(agentCode, conv.sessionId))
+      if (!conv.pendingMessage) conv.addressable = true
     },
 
     /**
      * 发送当前激活会话的输入。SSE 回调按 (agentCode, sessionId) 写回 store 对应会话——用户切走、
      * 组件销毁都不影响；onScroll 由组件传入，仅当该会话仍是激活会话时组件才滚动视图。
      */
-    /** 回执丢失时先查库；仅明确未受理时重试冻结的原请求。 */
-    async reconcileMessage(agentCode: string) {
-      const conv = this.activeOf(agentCode)
-      if (!conv) return
-      await reconcileWorkspaceMessage(conv,
-        id => getChatReceipt(agentCode, conv.sessionId, id),
-        () => this.byAgent[agentCode]?.conversations[conv.sessionId] === conv,
-        () => getChatSessionMessages(agentCode, conv.sessionId))
-    },
-
     send(
       agentCode: string,
       buildMessage: (conv: ChatConversation, text: string) => string,
@@ -266,6 +341,8 @@ export const useChatConversationsStore = defineStore('chatConversations', {
         conv.attachments.some((a) => a.status === 'uploading')
       )
         return
+      agent.selection++
+      conv.following = undefined
       conv.interrupted = false
       const messageToSend = buildMessage(conv, text)
       const attachmentIds =
@@ -311,6 +388,7 @@ export const useChatConversationsStore = defineStore('chatConversations', {
         })
 
         const completion = createChatCompletion(assistantMessage, conv)
+        let sharing: SharedChatTurn | undefined
         const abortStream = streamChat(
           agentCode,
           pending.request,
@@ -319,9 +397,18 @@ export const useChatConversationsStore = defineStore('chatConversations', {
               const c = this.byAgent[agentCode]?.conversations[sid]
               if (!c || !isCurrent()) return
               if (event.event === 'accepted') {
-                confirmWorkspaceMessage(conv, pending, event.data)
+                if (confirmWorkspaceMessage(conv, pending, event.data)) {
+                  conv.addressable = true
+                  sharing = agent.windows?.publish({
+                    sessionId: sid, clientMessageId: pending.request.clientMessageId,
+                  }, () => {
+                    textBatcher.flush()
+                    return conv.messages
+                  })
+                }
                 return
               }
+              sharing?.changed()
               if (event.event !== 'done') pending.sawExecution = true
               if (event.event === 'terminal') {
                 textBatcher.flush()
@@ -387,11 +474,13 @@ export const useChatConversationsStore = defineStore('chatConversations', {
               if (!isCurrent()) return
               textBatcher.flush()
               completion.fail(error)
+              sharing?.finish()
             },
             onComplete: () => {
               if (!isCurrent()) return
               textBatcher.flush()
               completion.complete()
+              sharing?.finish()
               this.historyVersion[agentCode] = (this.historyVersion[agentCode] ?? 0) + 1
             },
           },

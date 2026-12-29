@@ -8,7 +8,7 @@ import type { MenuNode } from '@/types/api'
 const HOME_KEY = '/home'
 
 export interface TabItem {
-  /** 标签唯一标识，用完整路径（含 query），区分同一路由不同参数（如 workspace/:agentCode）。 */
+  /** 工作区按智能体复用标签，其余路由保留完整查询参数（例如 SQL 报表）。 */
   key: string
   title: string
   fullPath: string
@@ -44,9 +44,11 @@ export const useTabsStore = defineStore('tabs', {
   actions: {
     /** 路由变化时调用：已存在同 key 标签则只切换激活态，否则追加新标签。 */
     openTab(route: RouteLocationNormalizedLoaded) {
-      const key = route.fullPath
+      const key = route.name === 'Workspace' ? route.path : route.fullPath
       this.activeKey = key
-      if (this.tabs.some((t) => t.key === key)) {
+      const existing = this.tabs.find(t => t.key === key)
+      if (existing) {
+        existing.fullPath = route.fullPath
         return
       }
       const menuStore = useMenuStore()

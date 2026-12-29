@@ -22,7 +22,9 @@ const router = useRouter()
 // 从 Project 详情页"点会话跳回工作区"、或「智能体耗时统计」页"打开会话"带过来的目标会话 id
 // （?sessionId=xxx），ChatPanel/VibeCodingPanel 各自用 watch(immediate) 响应式跟随，
 // 支持同一实例二次带新 sessionId 跳入（keep-alive 下不会重新 mount，见两个面板内部注释）。
-const initialSessionId = computed(() => (route.query.sessionId as string) || undefined)
+const initialSessionId = computed(() =>
+  route.name === 'Workspace' && typeof route.query.sessionId === 'string' ? route.query.sessionId : undefined,
+)
 // 与 sessionId 配套的目标 Tab：VibeCoding 会话跳 VibeCoding 面板，其余（含缺省）落对话面板。
 const initialMode = computed(() => (route.query.mode as string) || undefined)
 
@@ -47,6 +49,16 @@ const supportsVibeCoding = computed(
 
 // "新建会话"上提到 Tab 上方后，要按当前激活的 Tab 分发到对应面板。
 const activeTab = ref<'chat' | 'vibecoding'>('chat')
+
+/** 复制当前地址应定位实际会话。替换当前记录，避免每轮对话增加一条浏览器后退记录。 */
+function updateChatLink(sessionId?: string) {
+  if (route.name !== 'Workspace' || route.params.agentCode !== props.agentCode || activeTab.value !== 'chat') return
+  void router.replace({
+    query: { ...route.query, sessionId, mode: sessionId ? 'chat' : undefined },
+    hash: route.hash,
+  })
+}
+
 function handleModeKeydown(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
@@ -221,8 +233,9 @@ watch(
           :key="agentCode"
           :agent-code="agentCode"
           :assistant-name="agentDisplayName"
-          :initial-session-id="initialSessionId"
+          :initial-session-id="initialMode === 'vibecoding' ? undefined : initialSessionId"
           :history-active="activeTab === 'chat'"
+          @session-change="updateChatLink"
         />
       </el-tab-pane>
       <el-tab-pane v-if="supportsVibeCoding" label="代码工作区" name="vibecoding">
@@ -231,7 +244,7 @@ watch(
           :key="agentCode"
           :agent-code="agentCode"
           :assistant-name="agentDisplayName"
-          :initial-session-id="initialSessionId"
+          :initial-session-id="initialMode === 'chat' ? undefined : initialSessionId"
           :history-active="activeTab === 'vibecoding'"
         />
       </el-tab-pane>
